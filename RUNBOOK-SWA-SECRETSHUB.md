@@ -85,6 +85,8 @@ App: `http://10.0.0.5:32231`
 | `conjur init -t` unknown flag | CLI 9.4: `conjur init saas -u https://bt-test.secretsmgr.cyberark.cloud/api` |
 | Entra ID officially supports RS256 only | SWA signs RS512; worked in this lab (ask product team about RS256) |
 | Secrets Hub AKV names | `<safe>-<account>` → `docker-demo-swa-docker-demo-postgres-password` |
+| Chat silently not sending after rotating Postgres | DB still has the old password → `ALTER USER chatuser …` (app now retries forever and shows the error in the chat header) |
+| Chat messages duplicated | Two replicas + socket.io long-polling without sticky sessions → app now uses WebSocket-only |
 | Old safe can't be deleted | Safe retention; empty safe deletable after the retention period |
 
 ## 6. Rotation notes

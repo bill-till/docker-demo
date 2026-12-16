@@ -126,39 +126,59 @@ app.get('/api/secrets-live', async (req, res) => {
   catch (err) { res.status(502).json({ error: err.message }); }
 });
 
-const redisSub = redis.createClient({ url: `redis://:${REDIS_PASSWORD}@redis:6379` });
-const redisPub = redis.createClient({ url: `redis://:${REDIS_PASSWORD}@redis:6379` });
+// ---- Backend connections with visible status (never fail silently) ----
+const status = {
+  postgres: { connected: false, error: 'connecting…' },
+  redis: { connected: false, error: 'connecting…' }
+};
+const isReady = () => status.postgres.connected && status.redis.connected;
+let lastBroadcast = '';
+function broadcastStatus() {
+  const snap = JSON.stringify(status);
+  if (snap !== lastBroadcast) { lastBroadcast = snap; io.emit('status', status); }
+}
+
+const redisOpts = {
+  url: `redis://:${REDIS_PASSWORD}@redis:6379`,
+  socket: { reconnectStrategy: (n) => Math.min(1000 * 2 ** n, 15000) }
+};
+const redisSub = redis.createClient(redisOpts);
+const redisPub = redis.createClient(redisOpts);
+for (const c of [redisSub, redisPub]) {
+  c.on('error', (err) => {
+    status.redis = { connected: false, error: err.message };
+    broadcastStatus();
+  });
+  c.on('ready', () => {
+    if (redisSub.isReady && redisPub.isReady) { status.redis = { connected: true, error: null }; broadcastStatus(); }
+  });
+}
 
 let pgClient = null;
-let ready = false;
 
-async function connectPostgres(maxRetries = 10, delay = 3000) {
-  for (let i = 0; i < maxRetries; i++) {
-    const client = new Client({
-      host: 'postgres',
-      port: 5432,
-      database: 'chatapp',
-      user: 'chatuser',
-      password: POSTGRES_PASSWORD,
-    });
+// Retry Postgres forever (backoff up to 15s): fixing the DB password heals the app without a restart
+async function connectPostgres() {
+  for (let attempt = 1; ; attempt++) {
+    const client = new Client({ host: 'postgres', port: 5432, database: 'chatapp', user: 'chatuser', password: POSTGRES_PASSWORD });
     try {
       await client.connect();
-      console.log('Connected to Postgres');
+      client.on('error', (err) => {
+        console.log('Postgres connection lost:', err.message);
+        status.postgres = { connected: false, error: err.message }; broadcastStatus();
+        pgClient = null; connectPostgres().then(onPostgresReady);
+      });
       return client;
     } catch (err) {
       await client.end().catch(() => {});
-      console.log(`Postgres attempt ${i + 1}/${maxRetries} failed: ${err.message}`);
-      if (i < maxRetries - 1) await new Promise(r => setTimeout(r, delay));
+      status.postgres = { connected: false, error: err.message }; broadcastStatus();
+      console.log(`Postgres attempt ${attempt} failed: ${err.message}`);
+      await new Promise(r => setTimeout(r, Math.min(3000 * attempt, 15000)));
     }
   }
-  throw new Error('Could not connect to Postgres after retries');
 }
 
-async function init() {
-  pgClient = await connectPostgres();
-  await redisSub.connect();
-  await redisPub.connect();
-
+async function onPostgresReady(client) {
+  pgClient = client;
   await pgClient.query(`
     CREATE TABLE IF NOT EXISTS messages (
       id SERIAL PRIMARY KEY,
@@ -167,52 +187,54 @@ async function init() {
       created_at TIMESTAMP DEFAULT NOW()
     )
   `);
-
-  await redisSub.subscribe('chat', (message) => {
-    io.emit('message', JSON.parse(message));
-  });
-
-  ready = true;
-  console.log('Connected to Postgres and Redis');
-  console.log(`Postgres password fingerprint: ${fingerprint(POSTGRES_PASSWORD)}`);
-  console.log(`Redis password fingerprint: ${fingerprint(REDIS_PASSWORD)}`);
+  status.postgres = { connected: true, error: null }; broadcastStatus();
+  console.log('Connected to Postgres');
+  if (isReady()) io.emit('history', await recentMessages());
 }
 
-init().catch(console.error);
+async function recentMessages() {
+  if (!pgClient) return [];
+  const r = await pgClient.query('SELECT username, message, created_at FROM messages ORDER BY created_at DESC LIMIT 20');
+  return r.rows.reverse();
+}
+
+async function init() {
+  console.log(`Postgres password fingerprint: ${fingerprint(POSTGRES_PASSWORD)}`);
+  console.log(`Redis password fingerprint: ${fingerprint(REDIS_PASSWORD)}`);
+  redisSub.connect().catch(() => {});
+  redisPub.connect().catch(() => {});
+  // not awaited: Redis being down must not block the Postgres connection (node-redis queues and re-subscribes on reconnect)
+  redisSub.subscribe('chat', (message) => io.emit('message', JSON.parse(message))).catch(() => {});
+  await onPostgresReady(await connectPostgres());
+  if (isReady()) console.log('Connected to Postgres and Redis');
+}
+
+init().catch((err) => console.error('init error:', err));
+
+app.get('/api/health', (req, res) => res.status(isReady() ? 200 : 503).json(status));
 
 io.on('connection', async (socket) => {
   console.log('User connected:', socket.id);
-
-  if (!ready) {
-    socket.emit('history', []);
-    return;
-  }
-
-  try {
-    const result = await pgClient.query(
-      'SELECT username, message, created_at FROM messages ORDER BY created_at DESC LIMIT 20'
-    );
-    socket.emit('history', result.rows.reverse());
-  } catch (err) {
-    console.error('Error fetching history:', err);
-  }
+  socket.emit('status', status);
+  try { socket.emit('history', isReady() ? await recentMessages() : []); }
+  catch (err) { console.error('Error fetching history:', err.message); }
 
   socket.on('message', async (data) => {
-    if (!ready) return;
+    if (!isReady()) {
+      socket.emit('notice', 'Message not sent: ' + (status.postgres.connected ? 'Redis' : 'PostgreSQL') + ' is not connected (' +
+        ((status.postgres.connected ? status.redis.error : status.postgres.error) || 'unknown') + ')');
+      return;
+    }
     try {
-      await pgClient.query(
-        'INSERT INTO messages (username, message) VALUES ($1, $2)',
-        [data.username, data.message]
-      );
+      await pgClient.query('INSERT INTO messages (username, message) VALUES ($1, $2)', [String(data.username).slice(0, 50), String(data.message).slice(0, 1000)]);
       await redisPub.publish('chat', JSON.stringify(data));
     } catch (err) {
-      console.error('Error handling message:', err);
+      console.error('Error handling message:', err.message);
+      socket.emit('notice', 'Message not sent: ' + err.message);
     }
   });
 
-  socket.on('disconnect', () => {
-    console.log('User disconnected:', socket.id);
-  });
+  socket.on('disconnect', () => console.log('User disconnected:', socket.id));
 });
 
 server.listen(PORT, () => {
