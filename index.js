@@ -139,8 +139,9 @@ function broadcastStatus() {
 }
 
 const redisOpts = {
-  url: `redis://:${REDIS_PASSWORD}@redis:6379`,
-  socket: { reconnectStrategy: (n) => Math.min(1000 * 2 ** n, 15000) }
+  // password passed separately (not in a URL) so rotated passwords with any characters work
+  password: REDIS_PASSWORD,
+  socket: { host: 'redis', port: 6379, reconnectStrategy: (n) => Math.min(1000 * 2 ** n, 15000) }
 };
 const redisSub = redis.createClient(redisOpts);
 const redisPub = redis.createClient(redisOpts);

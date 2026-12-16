@@ -33,7 +33,7 @@ spec:
         - name: redis
           image: redis:7-alpine
           # Password goes into an in-memory config file, not the command line
-          command: ["sh", "-c", "printf 'requirepass %s\\n' \"$(cat /secrets/REDIS_PASSWORD)\" > /tmp/redis.conf && exec redis-server /tmp/redis.conf"]
+          command: ["sh", "-c", "printf 'requirepass \"%s\"\\n' \"$(sed 's/[\\\\\"]/\\\\&/g' /secrets/REDIS_PASSWORD)\" > /tmp/redis.conf && exec redis-server /tmp/redis.conf"]
           ports:
             - containerPort: 6379
           volumeMounts:

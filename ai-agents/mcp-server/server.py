@@ -29,7 +29,7 @@ POLICY = {
 
 # ---------------- Backends (passwords come from /secrets, fetched via SPIFFE at pod start) ----------------
 def _read(p): return open(p).read().strip()
-PG_DSN = f"host=postgres.apps.svc.cluster.local dbname=chatapp user=chatuser password={_read('/secrets/POSTGRES_PASSWORD')}"
+PG_ARGS = dict(host="postgres.apps.svc.cluster.local", dbname="chatapp", user="chatuser", password=_read("/secrets/POSTGRES_PASSWORD"))
 R = redis.Redis(host="redis.apps.svc.cluster.local", port=6379, password=_read("/secrets/REDIS_PASSWORD"), decode_responses=True)
 
 def now(): return datetime.now(timezone.utc).isoformat()
@@ -114,7 +114,7 @@ def authorize(tool, ctx: Context):
 # ---------------- Tools ----------------
 mcp = FastMCP("chat-tools", stateless_http=True, json_response=True, host="0.0.0.0")
 
-def _pg(): return psycopg.connect(PG_DSN, connect_timeout=5)
+def _pg(): return psycopg.connect(**PG_ARGS, connect_timeout=5)
 def _agent_name(caller): return short(caller).split("/")[-1]
 
 @mcp.tool()
