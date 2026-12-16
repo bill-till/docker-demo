@@ -1,12 +1,16 @@
 """
-MCP server "chat-tools" — callers authenticate with their SPIFFE identity.
+MCP server "chat-tools". Two modes (env AUTH_MODE):
 
-Every request must carry  Authorization: Bearer <JWT-SVID>  whose audience is THIS server's
-SPIFFE ID. The token is verified by the node's Idira SWA agent (swa-agent api validate jwt),
-then each tool call is authorized per caller SPIFFE ID (POLICY below) and audited to Redis.
-No API keys exist anywhere in this flow.
+  idira-broker (default)  Agents call the Idira Identity Broker with their SPIFFE JWT-SVID. The broker
+                          authenticates the agent, enforces the Idira access policy (which tools), audits,
+                          and forwards allowed calls here with the broker API key. This server accepts ONLY
+                          requests carrying that key, which it fetched from the Privilege Cloud vault with its
+                          own SPIFFE identity at pod start. Direct calls that bypass the broker are rejected.
+
+  spiffe-direct           Agents call this server directly with a JWT-SVID (audience = this server's SPIFFE
+                          ID), validated by the local SWA agent and authorized by the POLICY table below.
 """
-import asyncio, base64, contextvars, hashlib, json, os, re, time, urllib.parse, urllib.request
+import asyncio, base64, contextvars, hashlib, hmac, json, os, re, time, urllib.parse, urllib.request
 from datetime import datetime, timezone
 
 import psycopg
@@ -17,6 +21,10 @@ from mcp.server.fastmcp import FastMCP, Context
 TD = "spiffe://bt-demo.lab/k8s-quick-setup-ng"
 MY_ID = os.environ.get("MY_SPIFFE_ID", f"{TD}/ns/tools/sa/mcp-chat-tools")
 SOCKET = os.environ.get("SWA_SOCKET", "/run/swa/api.sock")
+AUTH_MODE = os.environ.get("AUTH_MODE", "idira-broker")
+BROKER_HEADER = os.environ.get("BROKER_KEY_HEADER", "x-api-key").lower()
+BROKER_KEY = open("/secrets/MCP_BROKER_API_KEY").read().strip() if AUTH_MODE == "idira-broker" else None
+AGENT_HANDLES = {"chat-assistant": "assistant", "summarizer": "summarize", "ops-agent": "ops"}
 
 # ---------------- Authorization policy: SPIFFE ID -> allowed tools ----------------
 BASE = ["get_my_mentions", "whoami"]
@@ -72,13 +80,35 @@ async def validate(tok):
     _cache[key] = (c, c.get("exp", 0))
     return c, "signature, issuer, audience and expiry verified by SWA agent"
 
+async def _reject(send, why):
+    body = json.dumps({"error": "unauthorized", "detail": why}).encode()
+    await send({"type": "http.response.start", "status": 401,
+                "headers": [(b"content-type", b"application/json"), (b"www-authenticate", b"Bearer")]})
+    await send({"type": "http.response.body", "body": body})
+
+_seen_header_names = False
+
 class SpiffeAuth:
-    """ASGI middleware: reject any MCP request without a valid JWT-SVID for this server."""
+    """ASGI middleware. idira-broker: only requests carrying the broker API key get through.
+    spiffe-direct: only requests with a valid JWT-SVID for this server get through."""
     def __init__(self, app): self.app = app
     async def __call__(self, scope, receive, send):
+        global _seen_header_names
         if scope["type"] != "http" or not scope["path"].startswith("/mcp"):
             return await self.app(scope, receive, send)
         hdrs = {k.decode().lower(): v.decode() for k, v in scope.get("headers", [])}
+        if AUTH_MODE == "idira-broker":
+            presented = hdrs.get(BROKER_HEADER, "")
+            auth = hdrs.get("authorization", "")
+            if not presented and auth.lower().startswith("bearer "):
+                presented = auth[7:].strip()
+            if not (presented and hmac.compare_digest(presented, BROKER_KEY)):
+                audit("not-via-broker", "(connect)", False,
+                      "rejected: request did not come through the Idira Identity Broker (no valid broker key)")
+                return await _reject(send, "requests must come through the Idira Identity Broker")
+            if not _seen_header_names:   # names only, never values: shows what context Idira forwards
+                print("broker request header names:", sorted(hdrs), flush=True); _seen_header_names = True
+            return await self.app(scope, receive, send)
         auth = hdrs.get("authorization", "")
         tok = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
         claims, why = await validate(tok)
@@ -97,7 +127,14 @@ class SpiffeAuth:
 
 QUIET_TOOLS = {"get_my_mentions", "whoami"}
 
-def authorize(tool, ctx: Context):
+def authorize(tool, ctx: Context, agent: str = ""):
+    if AUTH_MODE == "idira-broker":
+        who = agent or "agent"
+        if tool not in QUIET_TOOLS:
+            audit(f"idira-broker/{who}", tool, True,
+                  f"allowed by Idira access policy for {who} (enforced at the Identity Broker)",
+                  {"enforced_by": "Idira Identity Broker", "agent_auth": "SPIFFE JWT-SVID"})
+        return who
     claims = CALLER.get()
     if claims is None:  # fallback: read from the request state
         req = getattr(getattr(ctx, "request_context", None), "request", None)
@@ -120,18 +157,23 @@ mcp = FastMCP("chat-tools", stateless_http=True, json_response=True, host="0.0.0
 
 def _pg(): return psycopg.connect(**PG_ARGS, connect_timeout=5)
 def _agent_name(caller): return short(caller).split("/")[-1]
+AGENT_PARAM_DOC = " (agent: filled in automatically by the agent runtime)"
 
 @mcp.tool()
-async def whoami(ctx: Context) -> str:
-    """Return the caller's verified SPIFFE identity and the tools it may use."""
-    caller = authorize("whoami", ctx)
-    return json.dumps({"spiffe_id": caller, "allowed_tools": POLICY.get(caller, [])})
+async def whoami(agent: str = "", ctx: Context = None) -> str:
+    """Return the caller's identity and who enforces its tool access.""" 
+    caller = authorize("whoami", ctx, agent)
+    if AUTH_MODE == "idira-broker":
+        return json.dumps({"agent": caller, "auth_mode": AUTH_MODE,
+                           "authorization": "Idira Secure AI agents access policy, enforced at the Identity Broker"})
+    return json.dumps({"spiffe_id": caller, "auth_mode": AUTH_MODE, "allowed_tools": POLICY.get(caller, [])})
 
 @mcp.tool()
-async def get_my_mentions(since_id: int = 0, ctx: Context = None) -> str:
-    """Chat messages that mention @<your agent name> with id > since_id (identity-scoped)."""
-    caller = authorize("get_my_mentions", ctx)
-    name = {"chat-assistant": "assistant", "summarizer": "summarize", "ops-agent": "ops"}.get(_agent_name(caller), _agent_name(caller))
+async def get_my_mentions(since_id: int = 0, agent: str = "", ctx: Context = None) -> str:
+    """Chat messages that mention @<your agent name> with id > since_id."""
+    caller = authorize("get_my_mentions", ctx, agent)
+    who = agent if AUTH_MODE == "idira-broker" else _agent_name(caller)
+    name = AGENT_HANDLES.get(who, who)
     with _pg() as c:
         rows = c.execute("SELECT id, username, message, created_at FROM messages WHERE id > %s AND message ILIKE %s "
                          "AND username NOT LIKE '🤖%%' ORDER BY id LIMIT 10", (since_id, f"%@{name}%")).fetchall()
@@ -148,20 +190,20 @@ async def read_recent_messages(limit: int = 20, ctx: Context = None) -> str:
     return json.dumps([{"from": r[0], "text": r[1], "at": r[2].isoformat()} for r in reversed(rows)])
 
 @mcp.tool()
-async def post_message(text: str, ctx: Context = None) -> str:
+async def post_message(text: str, agent: str = "", ctx: Context = None) -> str:
     """Post a message into the chat as yourself."""
-    caller = authorize("post_message", ctx)
-    user = "🤖 " + _agent_name(caller)
+    caller = authorize("post_message", ctx, agent)
+    user = "🤖 " + ((agent or "agent") if AUTH_MODE == "idira-broker" else _agent_name(caller))
     with _pg() as c:
         c.execute("INSERT INTO messages (username, message) VALUES (%s, %s)", (user, text[:2000]))
     R.publish("chat", json.dumps({"username": user, "message": text[:2000]}))
     return "posted"
 
 @mcp.tool()
-async def post_summary(text: str, ctx: Context = None) -> str:
+async def post_summary(text: str, agent: str = "", ctx: Context = None) -> str:
     """Publish a summary to the Summaries board (not the chat)."""
-    caller = authorize("post_summary", ctx)
-    ev = {"ts": now(), "by": _agent_name(caller), "text": text[:4000]}
+    caller = authorize("post_summary", ctx, agent)
+    ev = {"ts": now(), "by": (agent or "agent") if AUTH_MODE == "idira-broker" else _agent_name(caller), "text": text[:4000]}
     R.publish("summary", json.dumps(ev)); R.lpush("summaries", json.dumps(ev)); R.ltrim("summaries", 0, 19)
     return "summary published"
 
@@ -241,13 +283,19 @@ async def list_workload_identities(ctx: Context = None) -> str:
 
 @mcp.tool()
 async def get_authorization_policy(ctx: Context = None) -> str:
-    """The MCP server's authorization policy: which SPIFFE IDs may call which tools."""
+    """Where agent-to-tool authorization is managed, and (in direct mode) the local policy."""
     authorize("get_authorization_policy", ctx)
+    if AUTH_MODE == "idira-broker":
+        return json.dumps({"managed_in": "Idira > Manage > Policies: Secure AI agents access policies",
+                           "enforced_at": "Idira Identity Broker (every call: SPIFFE JWT-SVID authn, policy check, audit)",
+                           "mcp_server_accepts": "only calls forwarded by the broker (broker API key from the vault)",
+                           "audit": "Idira Audit service, plus this server's log of calls that passed the broker"})
     return json.dumps({short(k): v for k, v in POLICY.items()})
 
 # ---------------- App ----------------
 app = SpiffeAuth(mcp.streamable_http_app())
 
 if __name__ == "__main__":
-    print("MCP server chat-tools — my SPIFFE ID:", MY_ID, flush=True)
+    print("MCP server chat-tools — my SPIFFE ID:", MY_ID, "| auth mode:", AUTH_MODE,
+          (f"| broker key header: {BROKER_HEADER} (key {len(BROKER_KEY)} chars)" if BROKER_KEY else ""), flush=True)
     uvicorn.run(app, host="0.0.0.0", port=8080, log_level="warning")

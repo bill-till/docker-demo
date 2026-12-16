@@ -1,0 +1,18 @@
+# Where agents send MCP calls: the Idira Identity Broker gateway URL for the registered MCP server
+# (Idira > Manage > Inventory > AI > MCP servers > chat-tools > connection details), and the audience
+# the broker expects in the agent's JWT-SVID. Fill in once, then:
+#   kubectl apply -f ai-agents/k8s/agent-routing.yaml && kubectl -n agents rollout restart deploy
+# The 'default' copy is for the rogue-agent demo Job.
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: agent-routing, namespace: agents }
+data:
+  MCP_URL: "SET-ME-idira-broker-gateway-url"
+  MCP_AUDIENCE: "SET-ME"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: agent-routing, namespace: default }
+data:
+  MCP_URL: "SET-ME-idira-broker-gateway-url"
+  MCP_AUDIENCE: "SET-ME"

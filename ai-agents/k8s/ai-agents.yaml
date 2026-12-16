@@ -154,6 +154,23 @@ data:
         os.chmod(path, 0o444)
         print(f"{fname} <- {var} ({len(val)} chars, sha256:{hashlib.sha256(val.encode()).hexdigest()[:12]})", flush=True)
 ---
+# ---------------- public HTTPS for the Idira Identity Broker -> MCP server ----------------
+# Cloudflare quick tunnel: outbound-only, no account, no inbound firewall rules. Prints a random
+# https://<words>.trycloudflare.com URL in its log. The URL changes if this pod restarts.
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: mcp-tunnel, namespace: tools }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: mcp-tunnel } }
+  template:
+    metadata: { labels: { app: mcp-tunnel } }
+    spec:
+      containers:
+        - name: cloudflared
+          image: cloudflare/cloudflared:latest
+          args: ["tunnel", "--no-autoupdate", "--protocol", "http2", "--url", "http://mcp-chat-tools.tools.svc.cluster.local:8080"]
+---
 # ---------------- MCP server ----------------
 apiVersion: apps/v1
 kind: Deployment
@@ -172,7 +189,7 @@ spec:
           envFrom:
             - configMapRef: { name: swa-sm-settings }
           env:
-            - { name: SECRETS, value: "POSTGRES_PASSWORD=data/vault/docker-demo-swa/docker-demo-postgres-password/password,REDIS_PASSWORD=data/vault/docker-demo-swa/docker-demo-redis-password/password" }
+            - { name: SECRETS, value: "POSTGRES_PASSWORD=data/vault/docker-demo-swa/docker-demo-postgres-password/password,REDIS_PASSWORD=data/vault/docker-demo-swa/docker-demo-redis-password/password,MCP_BROKER_API_KEY=data/vault/docker-demo-swa/mcp-broker-api-key/password" }
           volumeMounts:
             - { name: secrets-vol, mountPath: /secrets }
             - { name: fetch-script, mountPath: /scripts, readOnly: true }
@@ -186,6 +203,8 @@ spec:
             - configMapRef: { name: swa-sm-settings }
           env:
             - { name: MY_SPIFFE_ID, value: "spiffe://bt-demo.lab/k8s-quick-setup-ng/ns/tools/sa/mcp-chat-tools" }
+            - { name: AUTH_MODE, value: "idira-broker" }        # only calls forwarded by the Idira Identity Broker
+            - { name: BROKER_KEY_HEADER, value: "x-api-key" }   # header name set when registering the MCP server in Idira
           ports: [{ containerPort: 8080 }]
           volumeMounts:
             - { name: secrets-vol, mountPath: /secrets, readOnly: true }
@@ -238,9 +257,9 @@ spec:
           imagePullPolicy: Always
           envFrom:
             - configMapRef: { name: swa-sm-settings }
+            - configMapRef: { name: agent-routing }
           env:
             - { name: AGENT_NAME, value: "chat-assistant" }
-            - { name: MCP_AUDIENCE, value: "spiffe://bt-demo.lab/k8s-quick-setup-ng/ns/tools/sa/mcp-chat-tools" }
             - { name: MODEL, value: "claude-sonnet-5" }
           volumeMounts:
             - { name: secrets-vol, mountPath: /secrets, readOnly: true }
@@ -286,9 +305,9 @@ spec:
           imagePullPolicy: Always
           envFrom:
             - configMapRef: { name: swa-sm-settings }
+            - configMapRef: { name: agent-routing }
           env:
             - { name: AGENT_NAME, value: "summarizer" }
-            - { name: MCP_AUDIENCE, value: "spiffe://bt-demo.lab/k8s-quick-setup-ng/ns/tools/sa/mcp-chat-tools" }
             - { name: MODEL, value: "claude-sonnet-5" }
           volumeMounts:
             - { name: secrets-vol, mountPath: /secrets, readOnly: true }
@@ -334,9 +353,9 @@ spec:
           imagePullPolicy: Always
           envFrom:
             - configMapRef: { name: swa-sm-settings }
+            - configMapRef: { name: agent-routing }
           env:
             - { name: AGENT_NAME, value: "ops-agent" }
-            - { name: MCP_AUDIENCE, value: "spiffe://bt-demo.lab/k8s-quick-setup-ng/ns/tools/sa/mcp-chat-tools" }
             - { name: MODEL, value: "claude-sonnet-5" }
           volumeMounts:
             - { name: secrets-vol, mountPath: /secrets, readOnly: true }

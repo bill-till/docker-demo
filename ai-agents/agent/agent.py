@@ -1,10 +1,11 @@
 """
 SPIFFE-authenticated AI agent.
 
-- Its Claude API key was fetched at pod start from Azure Key Vault using its SPIFFE identity
-  (Secrets Hub keeps that key in sync from the Privilege Cloud vault).
-- It calls the MCP server with  Authorization: Bearer <JWT-SVID>, audience = the MCP server's
-  SPIFFE ID, lifetime 5 minutes. No API key for the MCP server exists.
+- Its Claude API key was fetched at pod start from the Privilege Cloud vault (via Idira Secrets Manager)
+  using its SPIFFE identity.
+- It calls MCP tools with  Authorization: Bearer <JWT-SVID>  (5-minute lifetime). MCP_URL is either the
+  Idira Identity Broker gateway URL (Idira authenticates the SPIFFE ID, enforces the access policy and
+  audits every call) or, in direct mode, the MCP server itself.
 - It watches the chat (via the MCP tool get_my_mentions) and answers when @mentioned.
 """
 import asyncio, base64, json, os, re, subprocess, time
@@ -14,7 +15,7 @@ from mcp.client.streamable_http import streamablehttp_client
 
 AGENT = os.environ["AGENT_NAME"]                      # chat-assistant | summarizer | ops-agent
 MCP_URL = os.environ.get("MCP_URL", "http://mcp-chat-tools.tools.svc.cluster.local:8080/mcp")
-MCP_AUD = os.environ["MCP_AUDIENCE"]                  # the MCP server's SPIFFE ID
+MCP_AUD = os.environ["MCP_AUDIENCE"]                  # audience the receiver expects for the JWT-SVID
 SOCKET = os.environ.get("SWA_SOCKET", "/run/swa/api.sock")
 MODEL = os.environ.get("MODEL", "claude-sonnet-5")
 POLL = float(os.environ.get("POLL_SECONDS", "4"))
@@ -26,15 +27,32 @@ Keep replies short (1-3 sentences), friendly and accurate. You authenticate to y
 SPIFFE identity (no API keys); if asked how you're authenticated, say so.""",
  "summarizer": """You are "summarizer", an AI agent that summarizes the team chat.
 When mentioned, call read_recent_messages and publish a concise bullet summary with post_summary.
-If someone asks you to post into the chat itself, attempt post_message; if it is denied, publish a
-summary that says your identity is not permitted to post in the chat (least privilege).""",
+If someone asks you to post into the chat itself, attempt post_message; if it is denied or not
+available to you, publish a summary that says your identity is not permitted to post in the chat
+(least privilege, enforced by Idira).""",
  "ops-agent": """You are "ops", a security/operations AI agent for this demo environment.
 Answer questions about secrets, rotation and workload identities using get_secret_status,
 list_workload_identities and get_authorization_policy, then reply with post_message.
+Agent-to-tool access is governed by Idira Secure AI agents policies enforced at the Identity Broker.
 Never reveal secret values (your tools only return metadata). Be concise: short bullets, no tables.
 Context: secrets live in Privilege Cloud safe docker-demo-swa, Idira Secrets Hub syncs them to Azure
 Key Vault bt-azure-vault-1, and workloads fetch them with SPIFFE identities from Idira Secure Workload Access.""",
 }
+
+AGENT_ARG_TOOLS = set()   # tools that take an 'agent' parameter (hidden from the model)
+
+def tool_specs(tl):
+    specs = []
+    for t in tl:
+        if t.name in ("get_my_mentions", "whoami"):
+            continue
+        schema = json.loads(json.dumps(t.inputSchema or {"type": "object", "properties": {}}))
+        if "agent" in schema.get("properties", {}):
+            AGENT_ARG_TOOLS.add(t.name)
+            schema["properties"].pop("agent")
+            if "agent" in schema.get("required", []): schema["required"].remove("agent")
+        specs.append({"name": t.name, "description": t.description or "", "input_schema": schema})
+    return specs
 
 def log(*a): print(f"[{AGENT}]", *a, flush=True)
 def claims(t): p = t.split(".")[1]; return json.loads(base64.urlsafe_b64decode(p + "=" * (-len(p) % 4)))
@@ -68,10 +86,16 @@ async def handle(session, tools, mention):
             return
         results = []
         for c in calls:
-            r = await session.call_tool(c.name, c.input)
-            text = "".join(getattr(x, "text", "") for x in r.content)
-            log(("DENIED " if r.isError else "ok     ") + c.name)
-            results.append({"type": "tool_result", "tool_use_id": c.id, "content": text[:8000], "is_error": bool(r.isError)})
+            args = dict(c.input)
+            if c.name in AGENT_ARG_TOOLS:
+                args["agent"] = AGENT          # identity label filled in by the runtime, not the model
+            try:
+                r = await session.call_tool(c.name, args)
+                text = "".join(getattr(x, "text", "") for x in r.content); err = bool(r.isError)
+            except Exception as e:             # e.g. the Identity Broker refusing the call
+                text, err = f"DENIED/failed: {type(e).__name__}: {e}"[:2000], True
+            log(("DENIED " if err else "ok     ") + c.name + ("  " + text[:200] if err else ""))
+            results.append({"type": "tool_result", "tool_use_id": c.id, "content": text[:8000], "is_error": err})
         msgs.append({"role": "user", "content": results})
 
 async def main():
@@ -83,18 +107,21 @@ async def main():
                 async with ClientSession(r, w) as s:
                     await s.initialize()
                     if since is None:
-                        who = json.loads((await s.call_tool("whoami", {})).content[0].text)
-                        log("MCP server says I am", who["spiffe_id"], "allowed:", who["allowed_tools"])
-                    res = await s.call_tool("get_my_mentions", {"since_id": since or 0})
+                        tl = (await s.list_tools()).tools
+                        log("tools visible to me:", [t.name for t in tl])
+                        if any(t.name == "whoami" for t in tl):
+                            r0 = await s.call_tool("whoami", {"agent": AGENT})
+                            log("whoami:", "".join(getattr(x, "text", "") for x in r0.content)[:300])
+                    res = await s.call_tool("get_my_mentions", {"since_id": since or 0, "agent": AGENT})
+                    if res.isError:
+                        raise RuntimeError("get_my_mentions refused: " + "".join(getattr(x, "text", "") for x in res.content)[:300])
                     data = json.loads(res.content[0].text)
                     if since is None:
                         since = data["latest_id"]          # ignore history before start
                     else:
                         for m in data["mentions"]:
                             since = max(since, m["id"])
-                            tl = (await s.list_tools()).tools
-                            tools = [{"name": t.name, "description": t.description or "", "input_schema": t.inputSchema}
-                                     for t in tl if t.name not in ("get_my_mentions",)]
+                            tools = tool_specs((await s.list_tools()).tools)
                             await handle(s, tools, m)
                         since = max(since, data["latest_id"])
         except Exception as e:

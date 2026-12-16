@@ -1,0 +1,6 @@
+# Load into branch: data/vault/docker-demo-swa  (after account mcp-broker-api-key has synced)
+# Only the MCP server may read the key that proves a request came through the Idira Identity Broker.
+- !permit
+  role: !host /data/swa/trust-domains/bt-demo.lab/workloads/spiffe://bt-demo.lab/k8s-quick-setup-ng/ns/tools/sa/mcp-chat-tools
+  privileges: [ read, execute ]
+  resource: !variable mcp-broker-api-key/password
