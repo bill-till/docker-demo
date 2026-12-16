@@ -65,6 +65,8 @@ data:
             f"https://login.microsoftonline.com/{env['AZURE_TENANT_ID']}/oauth2/v2.0/token", body, timeout=20))["access_token"]
     except urllib.error.HTTPError as e:
         fail("Entra ID token exchange failed: " + e.read().decode()[:400])
+    except urllib.error.URLError as e:
+        fail(f"cannot reach Entra ID: {e.reason}")
     print("Entra ID access token obtained (no client secret used)", flush=True)
 
     # 3) Read each secret from Azure Key Vault and write it to the in-memory volume
@@ -76,6 +78,8 @@ data:
             val = json.load(urllib.request.urlopen(req, timeout=20))["value"]
         except urllib.error.HTTPError as e:
             fail(f"Key Vault read of {name} failed: " + e.read().decode()[:300])
+        except urllib.error.URLError as e:
+            fail(f"cannot reach Key Vault {env['AKV_URL']}: {e.reason}")
         path = f"/secrets/{fname}"
         with open(path, "w") as f:
             f.write(val)
