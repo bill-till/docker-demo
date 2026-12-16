@@ -1,0 +1,20 @@
+# Load into branch: data/vault/docker-demo-swa
+# Least privilege per variable: MCP server = database creds only; agents = Anthropic key only.
+- !permit
+  role: !host /data/swa/trust-domains/bt-demo.lab/workloads/spiffe://bt-demo.lab/k8s-quick-setup-ng/ns/tools/sa/mcp-chat-tools
+  privileges: [ read, execute ]
+  resources:
+    - !variable docker-demo-postgres-password/password
+    - !variable docker-demo-redis-password/password
+- !permit
+  role: !host /data/swa/trust-domains/bt-demo.lab/workloads/spiffe://bt-demo.lab/k8s-quick-setup-ng/ns/agents/sa/chat-assistant
+  privileges: [ read, execute ]
+  resource: !variable anthropic-api-key/password
+- !permit
+  role: !host /data/swa/trust-domains/bt-demo.lab/workloads/spiffe://bt-demo.lab/k8s-quick-setup-ng/ns/agents/sa/summarizer
+  privileges: [ read, execute ]
+  resource: !variable anthropic-api-key/password
+- !permit
+  role: !host /data/swa/trust-domains/bt-demo.lab/workloads/spiffe://bt-demo.lab/k8s-quick-setup-ng/ns/agents/sa/ops-agent
+  privileges: [ read, execute ]
+  resource: !variable anthropic-api-key/password

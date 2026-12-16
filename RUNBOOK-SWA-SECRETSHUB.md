@@ -99,3 +99,66 @@ App: `http://10.0.0.5:32231`
 kubectl delete ns apps
 helm -n swa-system uninstall swa-agent swa-server
 ```
+
+---
+
+## AI agents → MCP server with SPIFFE identities (`ai-agents/`)
+
+**Story:** three Claude agents and an MCP server run in k3s. None of them has a stored credential. Each one:
+1. Gets its secrets at startup: SPIFFE JWT-SVID (aud `conjur`) → Idira Secrets Manager `authn-jwt/secureWorkloadAccess` → reads only the variables it is permitted (synced from Privilege Cloud safe `docker-demo-swa`).
+2. Calls the MCP server with a JWT-SVID whose audience is the **MCP server's own SPIFFE ID**. The server validates it with `swa-agent api validate jwt` and authorizes each tool call per caller SPIFFE ID.
+
+| Workload | SPIFFE ID (`spiffe://bt-demo.lab/k8s-quick-setup-ng/…`) | Secrets Manager access | MCP tools |
+|---|---|---|---|
+| MCP server | `ns/tools/sa/mcp-chat-tools` | postgres + redis passwords | (serves) |
+| chat-assistant (`@assistant`) | `ns/agents/sa/chat-assistant` | anthropic-api-key | read_recent_messages, post_message |
+| summarizer (`@summarize`) | `ns/agents/sa/summarizer` | anthropic-api-key | read_recent_messages, post_summary (**not** post_message) |
+| ops-agent (`@ops`) | `ns/agents/sa/ops-agent` | anthropic-api-key | get_secret_status, list_workload_identities, get_authorization_policy, post_message |
+| rogue Job | `ns/default/sa/default` | none | none (valid SVID, not authorized) |
+
+The chat app (`apps/docker-demo-sa`) is unchanged: it still reads from Azure Key Vault via Entra federation.
+
+### 1. Secrets Manager policy (VM, after `conjur login`)
+```bash
+cd ~/docker-demo/ai-agents/policy
+conjur list | grep anthropic-api-key        # must show data/vault/docker-demo-swa/anthropic-api-key/password
+conjur policy update -b data/swa/trust-domains/bt-demo.lab/workloads -f 01-agent-hosts.yml
+conjur policy update -b data/swa/trust-domains/bt-demo.lab           -f 02-workloads-grant.yml
+conjur policy update -b data/vault/docker-demo-swa                   -f 03-least-privilege.yml
+```
+If step 3 is rejected (vault-synced branches can restrict direct permits), fall back to granting the hosts into `data/vault/docker-demo-swa/delegation/consumers` (same pattern as the chat app). That is coarser: every member can read every account in the safe.
+
+### 2. Build images (Mac)
+```bash
+cd ~/docker-demo
+docker buildx build --platform linux/amd64 -t btbilltill/mcp-chat-tools:1 ai-agents/mcp-server --push
+docker buildx build --platform linux/amd64 -t btbilltill/spiffe-agent:1   ai-agents/agent      --push
+docker buildx build --platform linux/amd64 -t btbilltill/docker-demo:swa  .                    --push
+```
+
+### 3. Deploy (VM)
+```bash
+cd ~/docker-demo && git pull
+kubectl apply -f ai-agents/k8s/ai-agents.yaml
+kubectl -n apps rollout restart deploy docker-demo
+kubectl -n tools logs deploy/mcp-chat-tools -c fetch-secrets
+kubectl -n agents get pods
+```
+
+### 4. Demo script
+- `@assistant what have people been talking about?` → answer posted as 🤖 chat-assistant; audit panel shows ALLOWED.
+- `@summarize` → summary on the Summaries board.
+- `@summarize post it in the chat` → audit panel shows **DENIED post_message** for agents/summarizer.
+- `@ops are our database secrets in sync?` → Secrets Manager version + fingerprint (AKV copy if the optional federated credential exists).
+- `kubectl apply -f ai-agents/k8s/rogue-agent.yaml` → a genuine SVID that is still DENIED on every tool.
+- Click an audit entry to show the token mechanics (issuer, sub, aud = MCP server SPIFFE ID, 5-min expiry).
+
+### Rotation
+Agents and the MCP server read secrets at startup, so after rotating in Privilege Cloud:
+```bash
+kubectl -n tools  rollout restart deploy mcp-chat-tools
+kubectl -n agents rollout restart deploy chat-assistant summarizer ops-agent
+```
+
+### Teardown
+`kubectl delete -f ai-agents/k8s/ai-agents.yaml` (the Secrets Manager hosts can stay for the next run).

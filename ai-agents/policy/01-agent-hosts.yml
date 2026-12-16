@@ -1,0 +1,18 @@
+# Load into branch: data/swa/trust-domains/bt-demo.lab/workloads
+# One host per SPIFFE ID. The annotation binds the JWT-SVID 'sub' claim to the host. No API keys exist.
+- !host
+  id: spiffe://bt-demo.lab/k8s-quick-setup-ng/ns/tools/sa/mcp-chat-tools
+  annotations:
+    authn-jwt/secureWorkloadAccess/sub: spiffe://bt-demo.lab/k8s-quick-setup-ng/ns/tools/sa/mcp-chat-tools
+- !host
+  id: spiffe://bt-demo.lab/k8s-quick-setup-ng/ns/agents/sa/chat-assistant
+  annotations:
+    authn-jwt/secureWorkloadAccess/sub: spiffe://bt-demo.lab/k8s-quick-setup-ng/ns/agents/sa/chat-assistant
+- !host
+  id: spiffe://bt-demo.lab/k8s-quick-setup-ng/ns/agents/sa/summarizer
+  annotations:
+    authn-jwt/secureWorkloadAccess/sub: spiffe://bt-demo.lab/k8s-quick-setup-ng/ns/agents/sa/summarizer
+- !host
+  id: spiffe://bt-demo.lab/k8s-quick-setup-ng/ns/agents/sa/ops-agent
+  annotations:
+    authn-jwt/secureWorkloadAccess/sub: spiffe://bt-demo.lab/k8s-quick-setup-ng/ns/agents/sa/ops-agent

@@ -205,6 +205,9 @@ async function init() {
   redisPub.connect().catch(() => {});
   // not awaited: Redis being down must not block the Postgres connection (node-redis queues and re-subscribes on reconnect)
   redisSub.subscribe('chat', (message) => io.emit('message', JSON.parse(message))).catch(() => {});
+  // AI agents demo: MCP server publishes authorization decisions and summaries to Redis
+  redisSub.subscribe('mcp-audit', (m) => io.emit('mcp-audit', JSON.parse(m))).catch(() => {});
+  redisSub.subscribe('summary', (m) => io.emit('summary', JSON.parse(m))).catch(() => {});
   await onPostgresReady(await connectPostgres());
   if (isReady()) console.log('Connected to Postgres and Redis');
 }
@@ -216,6 +219,14 @@ app.get('/api/health', (req, res) => res.status(isReady() ? 200 : 503).json(stat
 io.on('connection', async (socket) => {
   console.log('User connected:', socket.id);
   socket.emit('status', status);
+  try {
+    if (redisPub.isReady) {
+      const audit = (await redisPub.lRange('mcp-audit-log', 0, 29)).map(JSON.parse).reverse();
+      const sums = (await redisPub.lRange('summaries', 0, 4)).map(JSON.parse).reverse();
+      socket.emit('mcp-audit-history', audit);
+      socket.emit('summary-history', sums);
+    }
+  } catch (err) { console.error('agent panels history:', err.message); }
   try { socket.emit('history', isReady() ? await recentMessages() : []); }
   catch (err) { console.error('Error fetching history:', err.message); }
 

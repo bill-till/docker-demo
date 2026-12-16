@@ -1,0 +1,39 @@
+# A workload WITH a valid SPIFFE identity (default/default) that is NOT an authorized agent.
+# Run during the demo:  kubectl apply -f ai-agents/k8s/rogue-agent.yaml && kubectl logs -f job/rogue-agent
+apiVersion: batch/v1
+kind: Job
+metadata: { name: rogue-agent, namespace: default }
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 600
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: rogue
+          image: btbilltill/spiffe-agent:1
+          command: ["python", "-c"]
+          args:
+            - |
+              import asyncio, re, subprocess
+              from mcp import ClientSession
+              from mcp.client.streamable_http import streamablehttp_client
+              AUD = "spiffe://bt-demo.lab/k8s-quick-setup-ng/ns/tools/sa/mcp-chat-tools"
+              tok = re.search(r"eyJ[\w-]+\.[\w-]+\.[\w-]+", subprocess.run(["swa-agent","api","fetch","jwt","--audience",AUD,"--output","json","--socketPath","/run/swa/api.sock"],capture_output=True,text=True).stdout).group(0)
+              print("rogue: got a genuine JWT-SVID for", AUD)
+              async def main():
+                  async with streamablehttp_client("http://mcp-chat-tools.tools.svc.cluster.local:8080/mcp", headers={"Authorization":"Bearer "+tok}) as (r,w,_):
+                      async with ClientSession(r,w) as s:
+                          await s.initialize()
+                          for tool,args in [("read_recent_messages",{}),("post_message",{"text":"I am a rogue agent"}),("get_secret_status",{})]:
+                              res = await s.call_tool(tool,args)
+                              print(f"rogue -> {tool}:", res.content[0].text[:160])
+              asyncio.run(main())
+          volumeMounts:
+            - { name: swa-socket, mountPath: /run/swa, readOnly: true }
+            - { name: swa-cli, mountPath: /usr/local/bin/swa-agent, readOnly: true }
+      volumes:
+        - name: swa-socket
+          hostPath: { path: /tmp/swa-agent/public, type: Directory }
+        - name: swa-cli
+          hostPath: { path: /usr/local/bin/swa-agent, type: File }

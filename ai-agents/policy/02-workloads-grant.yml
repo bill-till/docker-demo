@@ -1,0 +1,9 @@
+# Load into branch: data/swa/trust-domains/bt-demo.lab
+# Membership in 'workloads' is what lets a host use authn-jwt/secureWorkloadAccess.
+- !grant
+  role: !group workloads
+  members:
+    - !host workloads/spiffe://bt-demo.lab/k8s-quick-setup-ng/ns/tools/sa/mcp-chat-tools
+    - !host workloads/spiffe://bt-demo.lab/k8s-quick-setup-ng/ns/agents/sa/chat-assistant
+    - !host workloads/spiffe://bt-demo.lab/k8s-quick-setup-ng/ns/agents/sa/summarizer
+    - !host workloads/spiffe://bt-demo.lab/k8s-quick-setup-ng/ns/agents/sa/ops-agent

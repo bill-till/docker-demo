@@ -54,6 +54,22 @@
     #username { width: 130px; padding: 10px; border-radius: 8px; border: none; background: #16213e; color: #eee; }
     #message { flex: 1; padding: 10px; border-radius: 8px; border: none; background: #16213e; color: #eee; }
     #send { padding: 10px 20px; background: #e94560; color: white; border: none; border-radius: 8px; cursor: pointer; font-weight: bold; }
+    .agents { width: 100%; max-width: 1000px; display: grid; grid-template-columns: 3fr 2fr; gap: 12px; }
+    .agents .panel { max-width: none; }
+    #audit { max-height: 300px; overflow-y: auto; font-size: 0.7rem; }
+    .ev { border-bottom: 1px solid #0f3460; padding: 6px 2px; cursor: pointer; }
+    .ev .top { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+    .ev .d { font-weight: bold; min-width: 70px; }
+    .ev .d.allowed { color: #9ef0b0; } .ev .d.denied { color: #ff8a8a; }
+    .ev .who { color: #4ecca3; font-family: monospace; } .ev .tool { color: #f7b731; font-family: monospace; }
+    .ev .t { color: #777; margin-left: auto; }
+    .ev .why { color: #aaa; margin-top: 2px; }
+    .ev .mech { display: none; color: #bbb; font-family: monospace; margin-top: 4px; white-space: pre-wrap; word-break: break-all; background: #0f3460; padding: 6px; border-radius: 4px; }
+    .ev.open .mech { display: block; }
+    #summaries { max-height: 300px; overflow-y: auto; font-size: 0.75rem; }
+    .sum { background: #0f3460; border-radius: 6px; padding: 8px; margin-bottom: 8px; white-space: pre-wrap; }
+    .sum .meta { color: #888; font-size: 0.65rem; margin-bottom: 4px; }
+    .hint { font-size: 0.7rem; color: #888; margin-bottom: 8px; }
   </style>
 </head>
 <body>
@@ -107,6 +123,18 @@
       <input id="username" placeholder="Your name" value="User" />
       <input id="message" placeholder="Type a message..." />
       <button id="send">Send</button>
+    </div>
+  </div>
+
+  <div class="agents">
+    <div class="panel">
+      <h2>🛡 MCP authorization log — every agent tool call, by SPIFFE identity</h2>
+      <div class="hint">Try in the chat: <b>@assistant</b> what is this demo? · <b>@summarize</b> · <b>@summarize</b> please post it in the chat · <b>@ops</b> when were the secrets last rotated? — click an entry for token details</div>
+      <div id="audit"><div class="hint">No agent activity yet.</div></div>
+    </div>
+    <div class="panel">
+      <h2>📝 Summaries board (summarizer may post here — not in the chat)</h2>
+      <div id="summaries"><div class="hint">No summaries yet — type <b>@summarize</b> in the chat.</div></div>
     </div>
   </div>
 
@@ -240,6 +268,34 @@
       messageInput.value = '';
     };
     messageInput.addEventListener('keypress', (e) => { if (e.key === 'Enter') sendBtn.click(); });
+    // ---- AI agents panels ----
+    function addAudit(ev, prepend = true) {
+      const box = $('audit'); if (box.firstChild && box.firstChild.className === 'hint') box.textContent = '';
+      const d = document.createElement('div'); d.className = 'ev';
+      const top = document.createElement('div'); top.className = 'top';
+      const mk = (cls, txt) => { const s = document.createElement('span'); s.className = cls; s.textContent = txt; return s; };
+      top.append(mk('d ' + ev.decision, ev.decision === 'allowed' ? '✔ allowed' : '✖ denied'),
+                 mk('who', ev.caller_short), mk('', '→'), mk('tool', ev.tool), mk('t', new Date(ev.ts).toLocaleTimeString()));
+      const why = mk('why', ev.reason);
+      const t = ev.token || {};
+      const mech = mk('mech', 'caller SPIFFE ID: ' + ev.caller + '\nMCP server: ' + ev.server +
+        (t.iss ? '\ntoken issuer: ' + t.iss + '\ntoken audience: ' + [].concat(t.aud).join(',') +
+                 '\nissued: ' + new Date(t.iat * 1000).toLocaleTimeString() + '   expires: ' + new Date(t.exp * 1000).toLocaleTimeString() +
+                 ' (' + Math.round((t.exp - t.iat) / 60) + ' min lifetime)\nverified by: local Idira SWA agent (swa-agent api validate jwt)' : '\n(no valid token presented)'));
+      d.append(top, why, mech); d.onclick = () => d.classList.toggle('open');
+      prepend ? box.prepend(d) : box.append(d);
+    }
+    function addSummary(ev, prepend = true) {
+      const box = $('summaries'); if (box.firstChild && box.firstChild.className === 'hint') box.textContent = '';
+      const d = document.createElement('div'); d.className = 'sum';
+      const m = document.createElement('div'); m.className = 'meta'; m.textContent = 'by 🤖 ' + ev.by + ' · ' + new Date(ev.ts).toLocaleTimeString();
+      d.append(m, document.createTextNode(ev.text));
+      prepend ? box.prepend(d) : box.append(d);
+    }
+    socket.on('mcp-audit', (ev) => addAudit(ev));
+    socket.on('mcp-audit-history', (evs) => { $('audit').textContent = ''; evs.forEach(e => addAudit(e)); if (!evs.length) $('audit').innerHTML = '<div class="hint">No agent activity yet.</div>'; });
+    socket.on('summary', (ev) => addSummary(ev));
+    socket.on('summary-history', (evs) => { evs.forEach(e => addSummary(e)); });
   </script>
 </body>
 </html>
