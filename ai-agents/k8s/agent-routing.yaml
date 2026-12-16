@@ -7,12 +7,12 @@ apiVersion: v1
 kind: ConfigMap
 metadata: { name: agent-routing, namespace: agents }
 data:
-  MCP_URL: "SET-ME-idira-broker-gateway-url"
-  MCP_AUDIENCE: "SET-ME"
+  MCP_URL: "https://bt-test.data.aigw.cyberark.cloud/mcp/chat-tools"
+  MCP_AUDIENCE: "https://bt-test.data.aigw.cyberark.cloud/mcp/chat-tools"
 ---
 apiVersion: v1
 kind: ConfigMap
 metadata: { name: agent-routing, namespace: default }
 data:
-  MCP_URL: "SET-ME-idira-broker-gateway-url"
-  MCP_AUDIENCE: "SET-ME"
+  MCP_URL: "https://bt-test.data.aigw.cyberark.cloud/mcp/chat-tools"
+  MCP_AUDIENCE: "https://bt-test.data.aigw.cyberark.cloud/mcp/chat-tools"

@@ -2,3 +2,5 @@ secret-provider-class.yaml
 azure-keyvault-sp.yaml
 *.env
 .env*
+__pycache__/
+*.pyc
