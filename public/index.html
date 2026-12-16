@@ -206,7 +206,8 @@
     loadStartup().then(fetchLive);
 
     // ---- chat ----
-    const socket = io();
+    // WebSocket only: one persistent connection to one pod (no sticky sessions needed across replicas)
+    const socket = io({ transports: ['websocket'] });
     const messagesDiv = $('messages'), username = $('username'), messageInput = $('message'), sendBtn = $('send');
     function addMessage(data, isHistory = false) {
       const div = document.createElement('div');
@@ -216,7 +217,7 @@
       div.append(u, m); messagesDiv.appendChild(div);
       messagesDiv.scrollTop = messagesDiv.scrollHeight;
     }
-    socket.on('history', (messages) => { messages.forEach(m => addMessage(m, true)); });
+    socket.on('history', (messages) => { messagesDiv.textContent = ''; messages.forEach(m => addMessage(m, true)); });
     socket.on('message', (data) => { addMessage(data); });
     sendBtn.onclick = () => {
       const msg = messageInput.value.trim();
