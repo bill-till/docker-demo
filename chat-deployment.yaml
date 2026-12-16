@@ -33,7 +33,12 @@ spec:
         - name: docker-demo
           image: btbilltill/docker-demo:swa
           imagePullPolicy: Always
+          envFrom:
+            - configMapRef:
+                name: swa-akv-settings          # for the live "Fetch from Azure Key Vault" button
           env:
+            # DEMO ONLY: show real secret values in the UI (click-to-reveal). Set to "false" to show fingerprints only.
+            - { name: DEMO_SHOW_SECRETS, value: "true" }
             - { name: SPIFFE_ID, value: "spiffe://bt-demo.lab/k8s-quick-setup-ng/ns/apps/sa/docker-demo-sa" }
             - { name: PG_SECRET_NAME, value: docker-demo-swa-docker-demo-postgres-password }
             - { name: REDIS_SECRET_NAME, value: docker-demo-swa-docker-demo-redis-password }
@@ -41,6 +46,8 @@ spec:
             - containerPort: 3000
           volumeMounts:
             - { name: secrets-vol, mountPath: /secrets, readOnly: true }
+            - { name: swa-socket, mountPath: /run/swa, readOnly: true }
+            - { name: swa-cli, mountPath: /usr/local/bin/swa-agent, readOnly: true }
       volumes:
         - name: secrets-vol
           emptyDir: { medium: Memory }

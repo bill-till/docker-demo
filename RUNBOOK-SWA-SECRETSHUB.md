@@ -58,14 +58,21 @@ kubectl -n apps get secrets        # expect: No resources found
 ```
 App: `http://10.0.0.5:32231`
 
-## 4. Demo script (10 min)
-1. **Before**: Secrets Hub → Secrets shows what's "sourced outside PAM" (secret sprawl).
-2. **Source of truth**: Privilege Cloud safe `docker-demo-swa`, two accounts.
-3. **Sync**: Secrets Hub policy → AKV secrets tagged *Sourced by CyberArk*.
-4. **Identity**: `kubectl -n apps logs deploy/docker-demo -c fetch-secrets` → SVID → Entra token → secrets (no values).
-5. **Nothing stored**: `kubectl -n apps get secrets` (empty); Entra app shows 0 secrets / 0 certificates.
-6. **App page**: shows SPIFFE ID, "Stored credentials: none", password fingerprints.
-7. **Rotation** (see §6): change in vault → Secrets Hub updates AKV → restart pods → new fingerprint.
+## 4. Demo script (~12 min)
+1. **Before** — Secrets Hub → Secrets: anything "sourced outside PAM" is unmanaged sprawl.
+2. **Source of truth** — Privilege Cloud safe `docker-demo-swa`, two accounts (Generic-App-Secret platform).
+3. **Sync** — Secrets Hub policy → AKV secrets tagged *Sourced by CyberArk*.
+4. **Nothing stored** — `kubectl -n apps get secrets` (empty); Entra app `docker-demo-swa-akv` shows 0 secrets / 0 certificates.
+5. **App** (`http://10.0.0.5:32231`) — click **Fetch live from Azure Key Vault (via SPIFFE)**:
+   evidence cards show the SPIFFE ID + expiry, *client secret used: no*, Key Vault version/updated time.
+   **Reveal values** shows the real passwords (demo switch `DEMO_SHOW_SECRETS=true` in `chat-deployment.yaml`).
+6. **Rotation, live**:
+   - Privilege Cloud → account `docker-demo-redis-password` → **Change** (or change only in the vault) → new value.
+   - Tick **auto every 15s** in the app. Within Secrets Hub's sync interval the Redis card flips to
+     **⚠ changed in Key Vault**: new Key Vault version, new updated time, new fingerprint/value — pulled live with the SPIFFE identity.
+   - `kubectl -n apps rollout restart deploy redis docker-demo` → card returns to **✔ pod and Key Vault match**; chat still works.
+   - (Postgres: after rotating, also `ALTER USER chatuser PASSWORD '<new>'`, or use a PostgreSQL platform so CPM does it.)
+7. **Close** — humans (SIA), pipelines (OIDC) and workloads (SPIFFE) all authenticate by identity; zero stored secrets.
 
 ## 5. Gotchas found during the build
 | Symptom | Cause / fix |

@@ -1,3 +1,0 @@
-- !policy
-  id: conjur/authn-jwt/k8s-local
-  body: []

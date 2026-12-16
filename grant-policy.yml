@@ -1,3 +1,0 @@
-- !grant
-  role: !group /conjur/authn-jwt/k8s-local/authenticatable-hosts
-  member: !host docker-demo-app

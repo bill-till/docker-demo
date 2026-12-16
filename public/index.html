@@ -3,29 +3,46 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Chat App - Azure Key Vault Demo</title>
+  <title>Chat App — Zero Stored Secrets</title>
   <script src="/socket.io/socket.io.js"></script>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    body { font-family: Arial, sans-serif; background: #1a1a2e; color: #eee; min-height: 100vh; display: flex; flex-direction: column; align-items: center; padding: 20px; gap: 16px; }
-    h1 { color: #e94560; font-size: 1rem; letter-spacing: 1px; text-transform: uppercase; }
-    #secrets-panel { width: 100%; max-width: 900px; background: #16213e; border-radius: 12px; padding: 16px; }
-    #secrets-panel h2 { color: #e94560; font-size: 0.85rem; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 12px; }
-    .secrets-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-    .secret-card { background: #0f3460; border-radius: 8px; padding: 12px; }
-    .secret-card h3 { font-size: 0.8rem; color: #e94560; margin-bottom: 8px; text-transform: uppercase; }
-    .secret-row { display: flex; justify-content: space-between; align-items: center; font-size: 0.75rem; padding: 4px 0; border-bottom: 1px solid #16213e; gap: 8px; }
-    .secret-row .label { color: #aaa; min-width: 80px; }
-    .secret-row .value { color: #4ecca3; font-family: monospace; word-break: break-all; }
-    .secret-row .value.password { color: #f7b731; }
-    .pod-info { margin-top: 12px; background: #0f3460; border-radius: 8px; padding: 12px; font-size: 0.75rem; }
-    .pod-info h3 { color: #e94560; font-size: 0.8rem; margin-bottom: 8px; text-transform: uppercase; }
-    .actions { display: flex; gap: 8px; margin-top: 10px; align-items: center; }
-    #refresh-btn { padding: 6px 14px; background: #e94560; color: white; border: none; border-radius: 6px; cursor: pointer; font-size: 0.75rem; }
-    #last-refreshed { font-size: 0.7rem; color: #888; }
-    #app { width: 100%; max-width: 900px; height: 45vh; display: flex; flex-direction: column; background: #16213e; border-radius: 12px; overflow: hidden; }
-    #header { background: #0f3460; padding: 14px 20px; font-size: 1rem; font-weight: bold; color: #e94560; }
-    #messages { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 8px; }
+    body { font-family: -apple-system, Segoe UI, Arial, sans-serif; background: #1a1a2e; color: #eee; min-height: 100vh; display: flex; flex-direction: column; align-items: center; padding: 20px; gap: 14px; }
+    h1 { color: #e94560; font-size: 1.05rem; letter-spacing: 1px; text-transform: uppercase; text-align: center; }
+    .panel { width: 100%; max-width: 1000px; background: #16213e; border-radius: 12px; padding: 16px; }
+    .panel h2 { color: #e94560; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 10px; }
+    .flow { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+    .flow div { background: #0f3460; border-radius: 8px; padding: 10px; font-size: 0.72rem; position: relative; }
+    .flow b { display: block; color: #4ecca3; font-size: 0.78rem; margin-bottom: 4px; }
+    .flow div:not(:last-child)::after { content: '➜'; position: absolute; right: -11px; top: 38%; color: #e94560; font-size: 0.9rem; }
+    .actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+    button { padding: 7px 14px; border-radius: 6px; cursor: pointer; font-size: 0.75rem; border: 1px solid #e94560; }
+    .primary { background: #e94560; color: #fff; }
+    .secondary { background: #0f3460; color: #e94560; }
+    label.auto { font-size: 0.72rem; color: #aaa; display: flex; gap: 4px; align-items: center; }
+    #status { font-size: 0.72rem; color: #888; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .card { background: #0f3460; border-radius: 8px; padding: 12px; }
+    .card h3 { font-size: 0.8rem; color: #e94560; margin-bottom: 8px; text-transform: uppercase; display: flex; justify-content: space-between; align-items: center; }
+    .badge { font-size: 0.65rem; padding: 2px 8px; border-radius: 10px; text-transform: none; }
+    .badge.match { background: #1e5631; color: #9ef0b0; }
+    .badge.changed { background: #7a4b00; color: #ffd48a; }
+    .badge.unknown { background: #333; color: #aaa; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.72rem; }
+    th { text-align: left; color: #aaa; font-weight: normal; padding: 4px; border-bottom: 1px solid #16213e; }
+    td { padding: 4px; border-bottom: 1px solid #16213e; font-family: monospace; word-break: break-all; color: #4ecca3; vertical-align: top; }
+    td.k { color: #aaa; font-family: inherit; width: 30%; }
+    .pw { color: #f7b731; }
+    .note { font-size: 0.68rem; color: #ffd48a; margin-top: 6px; display: none; }
+    .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .step { background: #0f3460; border-radius: 8px; padding: 10px; font-size: 0.7rem; }
+    .step b { color: #4ecca3; display: block; margin-bottom: 6px; }
+    .step div { font-family: monospace; word-break: break-all; color: #ddd; margin: 2px 0; }
+    .step .k { color: #888; font-family: inherit; }
+    .err { color: #ff8a8a; font-size: 0.75rem; margin-top: 8px; }
+    #app { width: 100%; max-width: 1000px; height: 38vh; display: flex; flex-direction: column; background: #16213e; border-radius: 12px; overflow: hidden; }
+    #header { background: #0f3460; padding: 12px 20px; font-size: 0.95rem; font-weight: bold; color: #e94560; }
+    #messages { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 8px; }
     .message { background: #0f3460; padding: 10px 14px; border-radius: 8px; max-width: 80%; }
     .message .username { font-size: 0.75rem; color: #e94560; margin-bottom: 4px; font-weight: bold; }
     .message.mine { align-self: flex-end; background: #e94560; }
@@ -37,54 +54,51 @@
   </style>
 </head>
 <body>
-  <h1>🔐 Chat App — Zero Stored Secrets (SPIFFE + Secrets Hub + Azure Key Vault)</h1>
-  <div id="secrets-panel">
-    <h2>🔑 Active Secrets (fetched from Azure Key Vault at pod startup using the pod's SPIFFE identity)</h2>
-    <div class="secrets-grid">
-      <div class="secret-card">
-        <h3>🐘 PostgreSQL</h3>
-        <div class="secret-row"><span class="label">Host</span><span class="value" id="pg-host">loading...</span></div>
-        <div class="secret-row"><span class="label">Database</span><span class="value" id="pg-db">loading...</span></div>
-        <div class="secret-row"><span class="label">User</span><span class="value" id="pg-user">loading...</span></div>
-        <div class="secret-row">
-          <span class="label">Password</span>
-          <span class="value password" id="pg-pass">loading...</span>
-          
-        </div>
-        <div class="secret-row"><span class="label">Length</span><span class="value" id="pg-len">loading...</span></div>
-        <div class="secret-row"><span class="label">Source</span><span class="value" id="pg-source">loading...</span></div>
-        <div class="secret-row"><span class="label">Secret Name</span><span class="value" id="pg-name">loading...</span></div>
-      </div>
-      <div class="secret-card">
-        <h3>⚡ Redis</h3>
-        <div class="secret-row"><span class="label">Host</span><span class="value" id="redis-host">loading...</span></div>
-        <div class="secret-row"><span class="label">Port</span><span class="value" id="redis-port">loading...</span></div>
-        <div class="secret-row">
-          <span class="label">Password</span>
-          <span class="value password" id="redis-pass">loading...</span>
-          
-        </div>
-        <div class="secret-row"><span class="label">Length</span><span class="value" id="redis-len">loading...</span></div>
-        <div class="secret-row"><span class="label">Source</span><span class="value" id="redis-source">loading...</span></div>
-        <div class="secret-row"><span class="label">Secret Name</span><span class="value" id="redis-name">loading...</span></div>
-      </div>
-    </div>
-    <div class="pod-info">
-      <h3>🚀 Pod &amp; Identity</h3>
-      <div class="secret-row"><span class="label">Workload identity</span><span class="value" id="pod-spiffe">loading...</span></div>
-      <div class="secret-row"><span class="label">Azure auth</span><span class="value" id="pod-azauth">loading...</span></div>
-      <div class="secret-row"><span class="label">Stored credentials</span><span class="value" id="pod-stored">loading...</span></div>
-      <div class="secret-row"><span class="label">Hostname</span><span class="value" id="pod-hostname">loading...</span></div>
-      <div class="secret-row"><span class="label">Secrets loaded at</span><span class="value" id="pod-started">loading...</span></div>
-    </div>
-    <div class="actions">
-      <button id="refresh-btn" onclick="loadSecrets()">🔄 Refresh</button>
-      
-      <span id="last-refreshed"></span>
+  <h1>🔐 Chat App — Zero Stored Secrets</h1>
+
+  <div class="panel">
+    <h2>How this pod gets its passwords</h2>
+    <div class="flow">
+      <div><b>1 · Idira Privilege Cloud</b>Safe <code>docker-demo-swa</code> — source of truth, owned &amp; rotated</div>
+      <div><b>2 · Idira Secrets Hub</b>Syncs the safe to Azure Key Vault <code>bt-azure-vault-1</code></div>
+      <div><b>3 · SPIFFE identity (Idira SWA)</b>Pod proves who it is; Entra ID trusts it — no client secret</div>
+      <div><b>4 · This pod</b>Reads the secrets from Key Vault; nothing stored in Kubernetes</div>
     </div>
   </div>
+
+  <div class="panel">
+    <h2>🔑 Secrets — in use by this pod vs. live in Azure Key Vault</h2>
+    <div class="actions">
+      <button class="primary" onclick="fetchLive()">⟳ Fetch live from Azure Key Vault (via SPIFFE)</button>
+      <button class="secondary" id="reveal-btn" onclick="toggleReveal()" style="display:none">👁 Reveal values</button>
+      <label class="auto"><input type="checkbox" id="auto" onchange="toggleAuto()"> auto every 15s</label>
+      <span id="status"></span>
+    </div>
+    <div class="grid">
+      <div class="card" id="card-postgres"></div>
+      <div class="card" id="card-redis"></div>
+    </div>
+    <div id="live-error" class="err"></div>
+  </div>
+
+  <div class="panel">
+    <h2>🪪 Evidence from the last live fetch</h2>
+    <div class="steps" id="steps"><div class="step"><b>Not fetched yet</b><div class="k">Click “Fetch live from Azure Key Vault”.</div></div></div>
+  </div>
+
+  <div class="panel">
+    <h2>🚀 Pod &amp; identity</h2>
+    <table>
+      <tr><td class="k">Workload identity</td><td id="pod-spiffe">loading…</td></tr>
+      <tr><td class="k">Azure auth</td><td id="pod-azauth">loading…</td></tr>
+      <tr><td class="k">Stored credentials</td><td id="pod-stored">loading…</td></tr>
+      <tr><td class="k">Pod</td><td id="pod-hostname">loading…</td></tr>
+      <tr><td class="k">Secrets loaded at pod start</td><td id="pod-started">loading…</td></tr>
+    </table>
+  </div>
+
   <div id="app">
-    <div id="header">💬 Real-time Chat</div>
+    <div id="header">💬 Real-time Chat (PostgreSQL + Redis, authenticated with the secrets above)</div>
     <div id="messages"></div>
     <div id="input-area">
       <input id="username" placeholder="Your name" value="User" />
@@ -92,64 +106,124 @@
       <button id="send">Send</button>
     </div>
   </div>
-  <script>
-    const socket = io();
-    const messagesDiv = document.getElementById('messages');
-    const username = document.getElementById('username');
-    const messageInput = document.getElementById('message');
-    const sendBtn = document.getElementById('send');
 
-    let secretsData = null;
-    
-    async function loadSecrets() {
-      try {
-        const res = await fetch('/api/secrets-info');
-        secretsData = await res.json();
-        document.getElementById('pg-host').textContent = secretsData.postgres.host;
-        document.getElementById('pg-db').textContent = secretsData.postgres.database;
-        document.getElementById('pg-user').textContent = secretsData.postgres.user;
-        document.getElementById('pg-pass').textContent = '•••••••• ' + secretsData.postgres.password_fingerprint;
-        document.getElementById('pg-len').textContent = secretsData.postgres.password_length + ' chars';
-        document.getElementById('pg-source').textContent = secretsData.postgres.source;
-        document.getElementById('pg-name').textContent = secretsData.postgres.secret_name;
-        document.getElementById('redis-host').textContent = secretsData.redis.host;
-        document.getElementById('redis-port').textContent = secretsData.redis.port;
-        document.getElementById('redis-pass').textContent = '•••••••• ' + secretsData.redis.password_fingerprint;
-        document.getElementById('redis-len').textContent = secretsData.redis.password_length + ' chars';
-        document.getElementById('redis-source').textContent = secretsData.redis.source;
-        document.getElementById('redis-name').textContent = secretsData.redis.secret_name;
-        document.getElementById('pod-spiffe').textContent = secretsData.identity.spiffe_id;
-        document.getElementById('pod-azauth').textContent = secretsData.identity.azure_auth;
-        document.getElementById('pod-stored').textContent = secretsData.identity.stored_credentials;
-        document.getElementById('pod-hostname').textContent = secretsData.pod.hostname;
-        document.getElementById('pod-started').textContent = new Date(secretsData.pod.started_at).toLocaleString();
-        document.getElementById('last-refreshed').textContent = 'Last refreshed: ' + new Date().toLocaleTimeString();
-      } catch (err) {
-        console.error('Failed to load secrets:', err);
-      }
+  <script>
+    let startup = null, live = null, revealed = false, autoTimer = null;
+    const $ = (id) => document.getElementById(id);
+    const fmt = (iso) => iso ? new Date(iso).toLocaleString() : '—';
+    const MASK = '••••••••••';
+
+    function row(k, v, cls) {
+      const tr = document.createElement('tr');
+      const a = document.createElement('td'); a.className = 'k'; a.textContent = k;
+      const b = document.createElement('td'); if (cls) b.className = cls; b.textContent = v;
+      tr.append(a, b); return tr;
     }
 
+    function render() {
+      ['postgres', 'redis'].forEach(key => {
+        const card = $('card-' + key); card.textContent = '';
+        const s = startup && startup[key], l = live && live.secrets[key];
+        const h = document.createElement('h3');
+        h.textContent = key === 'postgres' ? '🐘 PostgreSQL' : '⚡ Redis';
+        const badge = document.createElement('span');
+        if (!l) { badge.className = 'badge unknown'; badge.textContent = 'not fetched live yet'; }
+        else if (s && s.password_fingerprint === l.fingerprint) { badge.className = 'badge match'; badge.textContent = '✔ pod and Key Vault match'; }
+        else { badge.className = 'badge changed'; badge.textContent = '⚠ changed in Key Vault'; }
+        h.append(badge); card.append(h);
 
-    loadSecrets();
+        const t = document.createElement('table');
+        const head = document.createElement('tr');
+        ['', 'In use by this pod', 'Live in Azure Key Vault'].forEach(x => { const th = document.createElement('th'); th.textContent = x; head.append(th); });
+        t.append(head);
+        const both = (k, a, b, cls) => { const r = row(k, a, cls); const c = document.createElement('td'); if (cls) c.className = cls; c.textContent = b; r.append(c); t.append(r); };
+        const show = (v) => (revealed && v) ? v : MASK;
+        both('Password', s ? show(s.password_value) : '…', l ? show(l.value) : '—', 'pw');
+        both('Fingerprint', s ? s.password_fingerprint : '…', l ? l.fingerprint : '—');
+        both('Length', s ? s.password_length : '…', l ? l.length : '—');
+        both('Obtained', s ? fmt(s.loaded_at) : '…', l ? fmt(live.fetched_at) : '—');
+        both('Key Vault version', '', l ? l.akv_version.slice(0, 12) + '…' : '—');
+        both('Key Vault updated', '', l ? fmt(l.akv_updated) : '—');
+        both('Secret name', s ? s.secret_name : '…', l ? l.secret_name : '—');
+        if (l && l.tags && Object.keys(l.tags).length)
+          both('Key Vault tags', '', Object.entries(l.tags).map(([k, v]) => k + '=' + v).join('  '));
+        card.append(t);
+        if (l && s && s.password_fingerprint !== l.fingerprint) {
+          const n = document.createElement('div'); n.className = 'note'; n.style.display = 'block';
+          n.textContent = 'New value synced from Privilege Cloud by Secrets Hub. Pods pick it up on restart: kubectl -n apps rollout restart deploy';
+          card.append(n);
+        }
+      });
+    }
 
+    function renderSteps() {
+      const box = $('steps'); box.textContent = '';
+      (live ? live.steps : []).forEach((st, i) => {
+        const d = document.createElement('div'); d.className = 'step';
+        const b = document.createElement('b'); b.textContent = (i + 1) + ' · ' + st.step + ' ✔'; d.append(b);
+        Object.entries(st.detail).forEach(([k, v]) => {
+          const line = document.createElement('div');
+          const kk = document.createElement('span'); kk.className = 'k'; kk.textContent = k.replace(/_/g, ' ') + ': ';
+          line.append(kk, document.createTextNode(String(v))); d.append(line);
+        });
+        box.append(d);
+      });
+    }
+
+    async function loadStartup() {
+      const d = await (await fetch('/api/secrets-info')).json();
+      startup = d;
+      $('pod-spiffe').textContent = d.identity.spiffe_id;
+      $('pod-azauth').textContent = d.identity.azure_auth;
+      $('pod-stored').textContent = d.identity.stored_credentials;
+      $('pod-hostname').textContent = d.pod.hostname;
+      $('pod-started').textContent = fmt(d.pod.started_at);
+      if (d.demo && d.demo.show_values) $('reveal-btn').style.display = '';
+      render();
+    }
+
+    async function fetchLive() {
+      $('status').textContent = 'Fetching: SPIFFE → Entra ID → Key Vault…'; $('live-error').textContent = '';
+      try {
+        const r = await fetch('/api/secrets-live'); const d = await r.json();
+        if (!r.ok) throw new Error(d.error || r.status);
+        live = d; render(); renderSteps();
+        $('status').textContent = 'Live fetch OK at ' + new Date(d.fetched_at).toLocaleTimeString();
+      } catch (e) { $('status').textContent = ''; $('live-error').textContent = 'Live fetch failed: ' + e.message; }
+    }
+
+    function toggleReveal() {
+      revealed = !revealed;
+      $('reveal-btn').textContent = revealed ? '🙈 Hide values' : '👁 Reveal values';
+      render();
+    }
+
+    function toggleAuto() {
+      clearInterval(autoTimer);
+      if ($('auto').checked) { fetchLive(); autoTimer = setInterval(fetchLive, 15000); }
+    }
+
+    loadStartup().then(fetchLive);
+
+    // ---- chat ----
+    const socket = io();
+    const messagesDiv = $('messages'), username = $('username'), messageInput = $('message'), sendBtn = $('send');
     function addMessage(data, isHistory = false) {
       const div = document.createElement('div');
       div.className = 'message' + (data.username === username.value && !isHistory ? ' mine' : '');
-      div.innerHTML = '<div class="username">' + data.username + '</div><div>' + data.message + '</div>';
-      messagesDiv.appendChild(div);
+      const u = document.createElement('div'); u.className = 'username'; u.textContent = data.username;
+      const m = document.createElement('div'); m.textContent = data.message;
+      div.append(u, m); messagesDiv.appendChild(div);
       messagesDiv.scrollTop = messagesDiv.scrollHeight;
     }
-
     socket.on('history', (messages) => { messages.forEach(m => addMessage(m, true)); });
     socket.on('message', (data) => { addMessage(data); });
-
     sendBtn.onclick = () => {
       const msg = messageInput.value.trim();
       if (!msg) return;
       socket.emit('message', { username: username.value, message: msg });
       messageInput.value = '';
     };
-
     messageInput.addEventListener('keypress', (e) => { if (e.key === 'Enter') sendBtn.click(); });
   </script>
 </body>

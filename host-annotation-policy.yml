@@ -1,4 +1,0 @@
-- !host
-  id: docker-demo-sa
-  annotations:
-    authn-jwt/k8s-local/sub: "system:serviceaccount:default:docker-demo-sa"
