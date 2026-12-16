@@ -180,7 +180,7 @@ spec:
             - { name: swa-cli, mountPath: /usr/local/bin/swa-agent, readOnly: true }
       containers:
         - name: mcp-chat-tools
-          image: btbilltill/mcp-chat-tools:1
+          image: btbilltill/mcp-chat-tools:2
           imagePullPolicy: Always
           envFrom:
             - configMapRef: { name: swa-sm-settings }
@@ -234,7 +234,7 @@ spec:
             - { name: swa-cli, mountPath: /usr/local/bin/swa-agent, readOnly: true }
       containers:
         - name: agent
-          image: btbilltill/spiffe-agent:1
+          image: btbilltill/spiffe-agent:2
           imagePullPolicy: Always
           envFrom:
             - configMapRef: { name: swa-sm-settings }
@@ -282,7 +282,7 @@ spec:
             - { name: swa-cli, mountPath: /usr/local/bin/swa-agent, readOnly: true }
       containers:
         - name: agent
-          image: btbilltill/spiffe-agent:1
+          image: btbilltill/spiffe-agent:2
           imagePullPolicy: Always
           envFrom:
             - configMapRef: { name: swa-sm-settings }
@@ -330,7 +330,7 @@ spec:
             - { name: swa-cli, mountPath: /usr/local/bin/swa-agent, readOnly: true }
       containers:
         - name: agent
-          image: btbilltill/spiffe-agent:1
+          image: btbilltill/spiffe-agent:2
           imagePullPolicy: Always
           envFrom:
             - configMapRef: { name: swa-sm-settings }

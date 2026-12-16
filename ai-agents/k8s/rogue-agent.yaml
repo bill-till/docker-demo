@@ -11,7 +11,7 @@ spec:
       restartPolicy: Never
       containers:
         - name: rogue
-          image: btbilltill/spiffe-agent:1
+          image: btbilltill/spiffe-agent:2
           command: ["python", "-c"]
           args:
             - |

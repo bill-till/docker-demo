@@ -131,8 +131,8 @@ If step 3 is rejected (vault-synced branches can restrict direct permits), fall 
 ### 2. Build images (Mac)
 ```bash
 cd ~/docker-demo
-docker buildx build --platform linux/amd64 -t btbilltill/mcp-chat-tools:1 ai-agents/mcp-server --push
-docker buildx build --platform linux/amd64 -t btbilltill/spiffe-agent:1   ai-agents/agent      --push
+docker buildx build --platform linux/amd64 -t btbilltill/mcp-chat-tools:2 ai-agents/mcp-server --push
+docker buildx build --platform linux/amd64 -t btbilltill/spiffe-agent:2   ai-agents/agent      --push
 docker buildx build --platform linux/amd64 -t btbilltill/docker-demo:swa  .                    --push
 ```
 
