@@ -40,18 +40,26 @@ Key Vault bt-azure-vault-1, and workloads fetch them with SPIFFE identities from
 }
 
 AGENT_ARG_TOOLS = set()   # tools that take an 'agent' parameter (hidden from the model)
+REAL = {}                 # base tool name -> name as exposed (the Idira broker exposes "<tool>__<server>")
+
+def base(name): return name.split("__")[0]
+
+def learn_names(tl):
+    for t in tl:
+        REAL[base(t.name)] = t.name
 
 def tool_specs(tl):
+    learn_names(tl)
     specs = []
     for t in tl:
-        if t.name in ("get_my_mentions", "whoami"):
+        if base(t.name) in ("get_my_mentions", "whoami"):
             continue
         schema = json.loads(json.dumps(t.inputSchema or {"type": "object", "properties": {}}))
         if "agent" in schema.get("properties", {}):
-            AGENT_ARG_TOOLS.add(t.name)
+            AGENT_ARG_TOOLS.add(base(t.name))
             schema["properties"].pop("agent")
             if "agent" in schema.get("required", []): schema["required"].remove("agent")
-        specs.append({"name": t.name, "description": t.description or "", "input_schema": schema})
+        specs.append({"name": base(t.name), "description": (t.description or "").replace("Proxied version of ", ""), "input_schema": schema})
     return specs
 
 def log(*a): print(f"[{AGENT}]", *a, flush=True)
@@ -90,7 +98,7 @@ async def handle(session, tools, mention):
             if c.name in AGENT_ARG_TOOLS:
                 args["agent"] = AGENT          # identity label filled in by the runtime, not the model
             try:
-                r = await session.call_tool(c.name, args)
+                r = await session.call_tool(REAL.get(c.name, c.name), args)
                 text = "".join(getattr(x, "text", "") for x in r.content); err = bool(r.isError)
             except Exception as e:             # e.g. the Identity Broker refusing the call
                 text, err = f"DENIED/failed: {type(e).__name__}: {e}"[:2000], True
@@ -108,11 +116,14 @@ async def main():
                     await s.initialize()
                     if since is None:
                         tl = (await s.list_tools()).tools
+                        learn_names(tl)
                         log("tools visible to me:", [t.name for t in tl])
-                        if any(t.name == "whoami" for t in tl):
-                            r0 = await s.call_tool("whoami", {"agent": AGENT})
+                        if "whoami" in REAL:
+                            r0 = await s.call_tool(REAL["whoami"], {"agent": AGENT})
                             log("whoami:", "".join(getattr(x, "text", "") for x in r0.content)[:300])
-                    res = await s.call_tool("get_my_mentions", {"since_id": since or 0, "agent": AGENT})
+                    if not REAL:
+                        learn_names((await s.list_tools()).tools)
+                    res = await s.call_tool(REAL.get("get_my_mentions", "get_my_mentions"), {"since_id": since or 0, "agent": AGENT})
                     if res.isError:
                         raise RuntimeError("get_my_mentions refused: " + "".join(getattr(x, "text", "") for x in res.content)[:300])
                     data = json.loads(res.content[0].text)
