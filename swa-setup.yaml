@@ -1,0 +1,84 @@
+# Shared setup for the "zero stored secrets" demo.
+# Pods prove who they are with a SPIFFE identity (Idira Secure Workload Access),
+# exchange it with Microsoft Entra ID (workload identity federation, no client secret),
+# and read Secrets Hub-managed secrets from Azure Key Vault.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: apps
+---
+# The pod's identity. SWA turns this into:
+#   spiffe://bt-demo.lab/k8s-quick-setup-ng/ns/apps/sa/docker-demo-sa
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: docker-demo-sa
+  namespace: apps
+---
+# Non-secret settings only: IDs and URLs.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: swa-akv-settings
+  namespace: apps
+data:
+  AZURE_TENANT_ID: "37f926b7-d4c2-458d-a56c-d1b2b30fc700"
+  AZURE_CLIENT_ID: "a42e728b-068d-4bb0-a837-df4c481d43d6"   # app registration docker-demo-swa-akv (federated credential only)
+  AKV_URL: "https://bt-azure-vault-1.vault.azure.net"
+  SWA_SOCKET: "/run/swa/api.sock"
+  SWA_AUDIENCE: "api://AzureADTokenExchange"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: fetch-secrets-script
+  namespace: apps
+data:
+  fetch_secrets.py: |
+    """SPIFFE JWT-SVID -> Entra ID token -> Azure Key Vault secrets -> /secrets/<FILE>.
+    SECRETS env: comma-separated FILE=akv-secret-name pairs. Never prints secret values."""
+    import hashlib, json, os, re, subprocess, sys, urllib.error, urllib.parse, urllib.request
+
+    env = os.environ
+    def fail(msg):
+        print("ERROR:", msg, flush=True); sys.exit(1)
+
+    # 1) Ask the local SWA agent for this pod's SPIFFE JWT-SVID (audience = Entra ID)
+    out = subprocess.run(["swa-agent", "api", "fetch", "jwt", "--audience", env["SWA_AUDIENCE"],
+                          "--output", "json", "--socketPath", env["SWA_SOCKET"]],
+                         capture_output=True, text=True)
+    m = re.search(r"eyJ[\w-]+\.[\w-]+\.[\w-]+", out.stdout)
+    if not m:
+        fail("no JWT-SVID from SWA agent: " + (out.stderr or out.stdout)[:300])
+    print("SPIFFE JWT-SVID obtained from SWA agent", flush=True)
+
+    # 2) Exchange it with Entra ID for a Key Vault token (workload identity federation)
+    body = urllib.parse.urlencode({
+        "grant_type": "client_credentials",
+        "client_id": env["AZURE_CLIENT_ID"],
+        "client_assertion_type": "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+        "client_assertion": m.group(0),
+        "scope": "https://vault.azure.net/.default",
+    }).encode()
+    try:
+        tok = json.load(urllib.request.urlopen(
+            f"https://login.microsoftonline.com/{env['AZURE_TENANT_ID']}/oauth2/v2.0/token", body, timeout=20))["access_token"]
+    except urllib.error.HTTPError as e:
+        fail("Entra ID token exchange failed: " + e.read().decode()[:400])
+    print("Entra ID access token obtained (no client secret used)", flush=True)
+
+    # 3) Read each secret from Azure Key Vault and write it to the in-memory volume
+    for pair in env["SECRETS"].split(","):
+        fname, name = (x.strip() for x in pair.split("=", 1))
+        req = urllib.request.Request(f"{env['AKV_URL']}/secrets/{name}?api-version=7.4",
+                                     headers={"Authorization": f"Bearer {tok}"})
+        try:
+            val = json.load(urllib.request.urlopen(req, timeout=20))["value"]
+        except urllib.error.HTTPError as e:
+            fail(f"Key Vault read of {name} failed: " + e.read().decode()[:300])
+        path = f"/secrets/{fname}"
+        with open(path, "w") as f:
+            f.write(val)
+        os.chmod(path, 0o444)
+        fp = hashlib.sha256(val.encode()).hexdigest()[:12]
+        print(f"{fname} <- {name} ({len(val)} chars, sha256:{fp})", flush=True)

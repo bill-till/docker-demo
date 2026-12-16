@@ -1,45 +1,44 @@
-# Chat App — Azure Key Vault Secrets Demo
+# Chat App — Zero Stored Secrets Demo
 
-A real-time chat application running on Kubernetes with secrets pulled from Azure Key Vault at pod startup.
+A real-time chat app on Kubernetes whose database and cache passwords are **never stored in the cluster, the image, or the manifests**.
+
+```
+Privilege Cloud safe docker-demo-swa          (source of truth: owned, audited, rotatable)
+   └─ Idira Secrets Hub ──▶ Azure Key Vault bt-azure-vault-1   (where apps already read secrets)
+                                   ▲
+                                   │ Azure access token
+                        Microsoft Entra ID  (trusts the SWA trust domain; no client secret)
+                                   ▲
+      pod ── SPIFFE JWT-SVID from Idira Secure Workload Access (SWA) agent
+```
+
+Each pod's init container (`fetch_secrets.py` in `swa-setup.yaml`):
+1. asks the node's SWA agent for the pod's SPIFFE identity
+   (`spiffe://bt-demo.lab/k8s-quick-setup-ng/ns/apps/sa/docker-demo-sa`),
+2. exchanges it with Entra ID for a Key Vault token (workload identity federation),
+3. reads the Secrets Hub-managed secrets and writes them to an in-memory volume.
+
+`kubectl -n apps get secrets` returns nothing.
 
 ## Stack
-- **Node.js/Express** + **Socket.io** — real-time chat
-- **PostgreSQL** — persistent message storage
-- **Redis** — pub/sub broadcasting across pod replicas
-- **Azure Key Vault** — secrets management (Postgres + Redis passwords)
-- **Kubernetes** — container orchestration
+- Node.js/Express + Socket.io (chat), PostgreSQL (messages), Redis (pub/sub)
+- Idira Secure Workload Access (SPIFFE), Idira Secrets Hub, Privilege Cloud
+- Azure Key Vault + Entra ID workload identity federation
+- Kubernetes (k3s 1.35)
 
-## Prerequisites
-- Docker + Kubernetes (kind or Docker Desktop)
-- Azure CLI + an Azure Key Vault
-- An Azure Service Principal with Key Vault Secrets User role
+## Deploy
+Prerequisites (see `RUNBOOK-SWA-SECRETSHUB.md`): SWA server + agent in `swa-system`, the `swa-agent`
+CLI at `/usr/local/bin/swa-agent` on the node, Secrets Hub syncing `docker-demo-swa`, and the
+`docker-demo-swa-akv` Entra app with its federated credential.
 
-## Setup
-1. Create secrets in Azure Key Vault:
 ```bash
-az keyvault secret set --vault-name YOUR_VAULT --name chat-app-postgres-password --value YOUR_PG_PASSWORD
-az keyvault secret set --vault-name YOUR_VAULT --name chat-app-redis-password --value YOUR_REDIS_PASSWORD
+kubectl apply -f swa-setup.yaml
+kubectl apply -f postgres-deployment.yaml -f redis-deployment.yaml -f chat-deployment.yaml
+kubectl -n apps logs deploy/docker-demo -c fetch-secrets   # shows identity -> token -> secrets (no values)
 ```
+Open `http://<node-ip>:32231`.
 
-2. Create the Kubernetes secret for the Service Principal:
+## Build
 ```bash
-kubectl create secret generic azure-keyvault-sp \
-  --from-literal=clientid=YOUR_SP_CLIENT_ID \
-  --from-literal=clientsecret=YOUR_SP_CLIENT_SECRET
+docker buildx build --platform linux/amd64 -t btbilltill/docker-demo:swa --push .
 ```
-
-3. Update `chat-deployment.yaml` and `postgres-deployment.yaml` with your vault name and tenant ID.
-
-4. Deploy:
-```bash
-kubectl apply -f postgres-deployment.yaml
-kubectl apply -f redis-deployment.yaml  
-kubectl apply -f chat-deployment.yaml
-kubectl apply -f service.yaml
-```
-
-5. Access:
-```bash
-kubectl port-forward service/docker-demo-service 8080:80
-```
-Open http://localhost:8080

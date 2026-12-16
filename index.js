@@ -5,6 +5,10 @@ const { Client } = require('pg');
 const redis = require('redis');
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
+
+// Short, non-reversible fingerprint so the demo can show a value changed after rotation
+const fingerprint = (v) => 'sha256:' + crypto.createHash('sha256').update(v).digest('hex').slice(0, 12);
 
 const app = express();
 const server = http.createServer(app);
@@ -23,22 +27,25 @@ app.get('/api/secrets-info', (req, res) => {
       host: 'postgres',
       database: 'chatapp',
       user: 'chatuser',
-      password_preview: POSTGRES_PASSWORD.substring(0, 4) + '****',
-      password_full: POSTGRES_PASSWORD,
+      password_fingerprint: fingerprint(POSTGRES_PASSWORD),
       password_length: POSTGRES_PASSWORD.length,
-      source: 'Azure Key Vault: bt-azure-vault-1',
-      secret_name: 'chat-app-postgres-password',
+      source: 'Azure Key Vault bt-azure-vault-1 (managed by Idira Secrets Hub)',
+      secret_name: process.env.PG_SECRET_NAME || 'docker-demo-swa-docker-demo-postgres-password',
       loaded_at: new Date().toISOString()
     },
     redis: {
       host: 'redis',
       port: 6379,
-      password_preview: REDIS_PASSWORD.substring(0, 4) + '****',
-      password_full: REDIS_PASSWORD,
+      password_fingerprint: fingerprint(REDIS_PASSWORD),
       password_length: REDIS_PASSWORD.length,
-      source: 'Azure Key Vault: bt-azure-vault-1',
-      secret_name: 'chat-app-redis-password',
+      source: 'Azure Key Vault bt-azure-vault-1 (managed by Idira Secrets Hub)',
+      secret_name: process.env.REDIS_SECRET_NAME || 'docker-demo-swa-docker-demo-redis-password',
       loaded_at: new Date().toISOString()
+    },
+    identity: {
+      spiffe_id: process.env.SPIFFE_ID || 'unknown',
+      azure_auth: 'Entra ID workload identity federation (no client secret)',
+      stored_credentials: 'none'
     },
     pod: {
       hostname: require('os').hostname(),
@@ -95,8 +102,8 @@ async function init() {
 
   ready = true;
   console.log('Connected to Postgres and Redis');
-  console.log(`Postgres password preview: ${POSTGRES_PASSWORD.substring(0, 4)}****`);
-  console.log(`Redis password preview: ${REDIS_PASSWORD.substring(0, 4)}****`);
+  console.log(`Postgres password fingerprint: ${fingerprint(POSTGRES_PASSWORD)}`);
+  console.log(`Redis password fingerprint: ${fingerprint(REDIS_PASSWORD)}`);
 }
 
 init().catch(console.error);

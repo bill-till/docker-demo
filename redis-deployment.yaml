@@ -2,6 +2,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: redis
+  namespace: apps
 spec:
   replicas: 1
   selector:
@@ -12,23 +13,46 @@ spec:
       labels:
         app: redis
     spec:
+      serviceAccountName: docker-demo-sa
+      initContainers:
+        - name: fetch-secrets
+          image: python:3.12-alpine
+          command: ["python3", "/scripts/fetch_secrets.py"]
+          envFrom:
+            - configMapRef:
+                name: swa-akv-settings
+          env:
+            - name: SECRETS
+              value: "REDIS_PASSWORD=docker-demo-swa-docker-demo-redis-password"
+          volumeMounts:
+            - { name: secrets-vol, mountPath: /secrets }
+            - { name: fetch-script, mountPath: /scripts, readOnly: true }
+            - { name: swa-socket, mountPath: /run/swa, readOnly: true }
+            - { name: swa-cli, mountPath: /usr/local/bin/swa-agent, readOnly: true }
       containers:
         - name: redis
           image: redis:7-alpine
-          command: ["redis-server", "--requirepass", "$(REDIS_PASSWORD)"]
-          env:
-            - name: REDIS_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: redis-credentials
-                  key: REDIS_PASSWORD
+          # Password goes into an in-memory config file, not the command line
+          command: ["sh", "-c", "printf 'requirepass %s\\n' \"$(cat /secrets/REDIS_PASSWORD)\" > /tmp/redis.conf && exec redis-server /tmp/redis.conf"]
           ports:
             - containerPort: 6379
+          volumeMounts:
+            - { name: secrets-vol, mountPath: /secrets, readOnly: true }
+      volumes:
+        - name: secrets-vol
+          emptyDir: { medium: Memory }
+        - name: fetch-script
+          configMap: { name: fetch-secrets-script }
+        - name: swa-socket
+          hostPath: { path: /tmp/swa-agent/public, type: Directory }
+        - name: swa-cli
+          hostPath: { path: /usr/local/bin/swa-agent, type: File }
 ---
 apiVersion: v1
 kind: Service
 metadata:
   name: redis
+  namespace: apps
 spec:
   selector:
     app: redis

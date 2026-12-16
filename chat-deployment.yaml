@@ -2,7 +2,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: docker-demo
-  namespace: default
+  namespace: apps
 spec:
   replicas: 2
   selector:
@@ -13,44 +13,54 @@ spec:
       labels:
         app: docker-demo
     spec:
+      serviceAccountName: docker-demo-sa
       initContainers:
         - name: fetch-secrets
-          image: mcr.microsoft.com/azure-cli:latest
-          command:
-            - sh
-            - -c
-            - "az login --service-principal --username $CLIENT_ID --password $CLIENT_SECRET --tenant $TENANT_ID && az keyvault secret show --vault-name bt-azure-vault-1 --name chat-app-postgres-password --query value -o tsv > /secrets/POSTGRES_PASSWORD && az keyvault secret show --vault-name bt-azure-vault-1 --name chat-app-redis-password --query value -o tsv > /secrets/REDIS_PASSWORD && echo Secrets fetched"
+          image: python:3.12-alpine
+          command: ["python3", "/scripts/fetch_secrets.py"]
+          envFrom:
+            - configMapRef:
+                name: swa-akv-settings
           env:
-            - name: CLIENT_ID
-              valueFrom:
-                secretKeyRef:
-                  name: azure-keyvault-sp
-                  key: clientid
-            - name: CLIENT_SECRET
-              valueFrom:
-                secretKeyRef:
-                  name: azure-keyvault-sp
-                  key: clientsecret
-            - name: TENANT_ID
-              value: "37f926b7-d4c2-458d-a56c-d1b2b30fc700"
+            - name: SECRETS
+              value: "POSTGRES_PASSWORD=docker-demo-swa-docker-demo-postgres-password,REDIS_PASSWORD=docker-demo-swa-docker-demo-redis-password"
           volumeMounts:
-            - name: secrets-vol
-              mountPath: /secrets
+            - { name: secrets-vol, mountPath: /secrets }
+            - { name: fetch-script, mountPath: /scripts, readOnly: true }
+            - { name: swa-socket, mountPath: /run/swa, readOnly: true }
+            - { name: swa-cli, mountPath: /usr/local/bin/swa-agent, readOnly: true }
       containers:
         - name: docker-demo
-          image: btbilltill/docker-demo:latest
+          image: btbilltill/docker-demo:swa
           imagePullPolicy: Always
-          command:
-            - sh
-            - -c
-            - "export POSTGRES_PASSWORD=$(cat /secrets/POSTGRES_PASSWORD) && export REDIS_PASSWORD=$(cat /secrets/REDIS_PASSWORD) && node index.js"
+          env:
+            - { name: SPIFFE_ID, value: "spiffe://bt-demo.lab/k8s-quick-setup-ng/ns/apps/sa/docker-demo-sa" }
+            - { name: PG_SECRET_NAME, value: docker-demo-swa-docker-demo-postgres-password }
+            - { name: REDIS_SECRET_NAME, value: docker-demo-swa-docker-demo-redis-password }
           ports:
             - containerPort: 3000
           volumeMounts:
-            - name: secrets-vol
-              mountPath: /secrets
-              readOnly: true
+            - { name: secrets-vol, mountPath: /secrets, readOnly: true }
       volumes:
         - name: secrets-vol
-          emptyDir:
-            medium: Memory
+          emptyDir: { medium: Memory }
+        - name: fetch-script
+          configMap: { name: fetch-secrets-script }
+        - name: swa-socket
+          hostPath: { path: /tmp/swa-agent/public, type: Directory }
+        - name: swa-cli
+          hostPath: { path: /usr/local/bin/swa-agent, type: File }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: docker-demo
+  namespace: apps
+spec:
+  type: NodePort
+  selector:
+    app: docker-demo
+  ports:
+    - port: 80
+      targetPort: 3000
+      nodePort: 32231
