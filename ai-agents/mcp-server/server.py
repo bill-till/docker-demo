@@ -98,11 +98,18 @@ class SpiffeAuth:
             return await self.app(scope, receive, send)
         hdrs = {k.decode().lower(): v.decode() for k, v in scope.get("headers", [])}
         if AUTH_MODE == "idira-broker":
-            presented = hdrs.get(BROKER_HEADER, "")
-            auth = hdrs.get("authorization", "")
+            presented = hdrs.get(BROKER_HEADER, "").strip()
+            auth = hdrs.get("authorization", "").strip()
             if not presented and auth.lower().startswith("bearer "):
                 presented = auth[7:].strip()
+            elif not presented and auth:
+                presented = auth
             if not (presented and hmac.compare_digest(presented, BROKER_KEY)):
+                fp = lambda v: hashlib.sha256(v.encode()).hexdigest()[:8] if v else "-"
+                # diagnostics without values: header names, length and short fingerprint of what was presented
+                print(f"  rejected request: headers={sorted(hdrs)} auth_scheme={auth.split(' ')[0] if auth else '-'} "
+                      f"presented_len={len(presented)} presented_fp={fp(presented)} expected_len={len(BROKER_KEY)} expected_fp={fp(BROKER_KEY)}",
+                      flush=True)
                 audit("not-via-broker", "(connect)", False,
                       "rejected: request did not come through the Idira Identity Broker (no valid broker key)")
                 return await _reject(send, "requests must come through the Idira Identity Broker")
