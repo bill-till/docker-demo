@@ -95,6 +95,8 @@ class SpiffeAuth:
         scope.setdefault("state", {})["caller"] = claims
         return await self.app(scope, receive, send)
 
+QUIET_TOOLS = {"get_my_mentions", "whoami"}
+
 def authorize(tool, ctx: Context):
     claims = CALLER.get()
     if claims is None:  # fallback: read from the request state
@@ -106,7 +108,9 @@ def authorize(tool, ctx: Context):
     reason = (f"policy allows {tool} for {short(caller)}" if allowed
               else f"{short(caller)} is not permitted to call {tool}" if caller in POLICY
               else f"{short(caller)} has a valid SPIFFE identity but is not an authorized agent")
-    audit(caller, tool, allowed, reason, tok)
+    # Background polling (allowed get_my_mentions / whoami) would flood the demo log; denials are always logged.
+    if not (allowed and tool in QUIET_TOOLS):
+        audit(caller, tool, allowed, reason, tok)
     if not allowed:
         raise PermissionError(f"DENIED by MCP server policy: {reason}")
     return caller
