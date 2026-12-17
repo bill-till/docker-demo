@@ -62,6 +62,12 @@ def tool_specs(tl):
         specs.append({"name": base(t.name), "description": (t.description or "").replace("Proxied version of ", ""), "input_schema": schema})
     return specs
 
+def _leaves(e):
+    if isinstance(e, BaseExceptionGroup):
+        for x in e.exceptions: yield from _leaves(x)
+    else:
+        yield e
+
 def log(*a): print(f"[{AGENT}]", *a, flush=True)
 def claims(t): p = t.split(".")[1]; return json.loads(base64.urlsafe_b64decode(p + "=" * (-len(p) % 4)))
 
@@ -135,8 +141,10 @@ async def main():
                             tools = tool_specs((await s.list_tools()).tools)
                             await handle(s, tools, m)
                         since = max(since, data["latest_id"])
-        except Exception as e:
-            log("error:", type(e).__name__, str(e)[:300])
+        except BaseException as e:
+            if isinstance(e, (KeyboardInterrupt, SystemExit)): raise
+            for x in _leaves(e):                     # unwrap anyio ExceptionGroups so the real cause is logged
+                log("error:", type(x).__name__, str(x)[:300])
         await asyncio.sleep(POLL)
 
 asyncio.run(main())

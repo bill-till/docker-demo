@@ -202,3 +202,9 @@ agent pod ──JWT-SVID (SPIFFE)──▶ Idira Identity Broker ──▶ Cloud
 - The agent registration shows one-time OAuth client credentials. Autonomous SPIFFE agents don't use them.
 - Observed 2026-12-16: the broker accepted JWT-SVIDs with any audience on `initialize` (signature, issuer, SPIFFE ID and expiry are checked). Agents use the broker URL as audience anyway.
 - Probe: `kubectl -n agents exec -i deploy/chat-assistant -c agent -- python - < ai-agents/tools/probe_broker.py`
+- **After the Skytap VM was suspended** (e.g. overnight): the swa-server's TLS certificate can expire while suspended (seen 2026-12-17: expired 03:14 UTC). The server still looks healthy, but the node swa-agent shows `0/1` and logs `x509: certificate has expired`, so every workload fails with `no JWT-SVID`. Fix before a demo:
+  ```bash
+  kubectl -n swa-system rollout restart deploy swa-server && kubectl -n swa-system rollout status deploy swa-server
+  kubectl -n swa-system delete pod -l app.kubernetes.io/name=swa-agent
+  ```
+  Running agents recover on their own (they retry every 4 s). Pods whose init container failed during the outage need a `rollout restart`.
