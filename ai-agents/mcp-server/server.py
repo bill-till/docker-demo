@@ -189,9 +189,9 @@ async def get_my_mentions(since_id: int = 0, agent: str = "", ctx: Context = Non
                        "latest_id": last})
 
 @mcp.tool()
-async def read_recent_messages(limit: int = 20, ctx: Context = None) -> str:
+async def read_recent_messages(limit: int = 20, agent: str = "", ctx: Context = None) -> str:
     """Read the most recent chat messages (max 50)."""
-    authorize("read_recent_messages", ctx)
+    authorize("read_recent_messages", ctx, agent)
     with _pg() as c:
         rows = c.execute("SELECT username, message, created_at FROM messages ORDER BY id DESC LIMIT %s", (min(limit, 50),)).fetchall()
     return json.dumps([{"from": r[0], "text": r[1], "at": r[2].isoformat()} for r in reversed(rows)])
@@ -266,15 +266,15 @@ def _status():
     return out
 
 @mcp.tool()
-async def get_secret_status(ctx: Context = None) -> str:
+async def get_secret_status(agent: str = "", ctx: Context = None) -> str:
     """Rotation status of the chat app's secrets: vault version + fingerprint from Secrets Manager (and Azure Key Vault copy if configured). Never values."""
-    authorize("get_secret_status", ctx)
+    authorize("get_secret_status", ctx, agent)
     return json.dumps(await asyncio.to_thread(_status))
 
 @mcp.tool()
-async def list_workload_identities(ctx: Context = None) -> str:
+async def list_workload_identities(agent: str = "", ctx: Context = None) -> str:
     """Workloads running in the demo namespaces and the SPIFFE ID each one gets."""
-    authorize("list_workload_identities", ctx)
+    authorize("list_workload_identities", ctx, agent)
     tok = open("/var/run/secrets/kubernetes.io/serviceaccount/token").read()
     import ssl
     sctx = ssl.create_default_context(cafile="/var/run/secrets/kubernetes.io/serviceaccount/ca.crt")
@@ -289,9 +289,9 @@ async def list_workload_identities(ctx: Context = None) -> str:
     return json.dumps(out)
 
 @mcp.tool()
-async def get_authorization_policy(ctx: Context = None) -> str:
+async def get_authorization_policy(agent: str = "", ctx: Context = None) -> str:
     """Where agent-to-tool authorization is managed, and (in direct mode) the local policy."""
-    authorize("get_authorization_policy", ctx)
+    authorize("get_authorization_policy", ctx, agent)
     if AUTH_MODE == "idira-broker":
         return json.dumps({"managed_in": "Idira > Manage > Policies: Secure AI agents access policies",
                            "enforced_at": "Idira Identity Broker (every call: SPIFFE JWT-SVID authn, policy check, audit)",

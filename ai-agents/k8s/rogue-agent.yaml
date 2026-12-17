@@ -33,7 +33,13 @@ spec:
                                   res = await s.call_tool(tool,args)
                                   print(f"rogue {label} -> {tool}:", ("ERROR " if res.isError else "") + res.content[0].text[:160])
                   except BaseException as e:
-                      print(f"rogue {label}: REFUSED ->", type(e).__name__, str(e)[:200])
+                      def leaves(x):
+                          if isinstance(x, BaseExceptionGroup):
+                              for y in x.exceptions: yield from leaves(y)
+                          else: yield x
+                      for x in leaves(e):
+                          r = getattr(x, "response", None)
+                          print(f"rogue {label}: REFUSED ->", f"HTTP {r.status_code}" if r is not None else type(x).__name__, str(x).split(" for url")[0][:160])
               asyncio.run(via(URL, "via Idira Identity Broker"))
               asyncio.run(via("http://mcp-chat-tools.tools.svc.cluster.local:8080/mcp", "direct to MCP server (bypassing Idira)"))
           volumeMounts:
