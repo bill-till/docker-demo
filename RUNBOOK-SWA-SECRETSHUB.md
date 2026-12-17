@@ -162,3 +162,43 @@ kubectl -n agents rollout restart deploy chat-assistant summarizer ops-agent
 
 ### Teardown
 `kubectl delete -f ai-agents/k8s/ai-agents.yaml` (the Secrets Manager hosts can stay for the next run).
+
+---
+
+## Agent → tool authorization managed in Idira (Secure AI agents + Identity Broker)
+
+Agent-to-tool access is **no longer hard-coded** in the MCP server. It is managed in Idira:
+
+```
+agent pod ──JWT-SVID (SPIFFE)──▶ Idira Identity Broker ──▶ Cloudflare tunnel ──▶ MCP server (tools ns)
+             no client secret     • authenticates SPIFFE ID     (public HTTPS)     • accepts only the broker
+                                  • enforces access policy                           API key (fetched from the
+                                  • audits every call                                vault via its own SPIFFE ID)
+```
+
+| Idira object | Where | Value |
+|---|---|---|
+| MCP server `chat-tools` | Manage > Inventory > AI > MCP servers | URL = tunnel URL + `/mcp`, auth **API key** (`Authorization: Bearer {credential}`) |
+| Broker URL | (same, Details tab) | `https://bt-test.data.aigw.cyberark.cloud/mcp/chat-tools` |
+| Agents `chat-assistant`, `summarizer`, `ops-agent` | Manage > Inventory > AI > Managed AI agents | type Custom, auth **SPIFFE** = `spiffe://bt-demo.lab/k8s-quick-setup-ng/ns/agents/sa/<name>` |
+| Autonomous access policies | Manage > Policies > AI agents access | one per agent (below) |
+| Broker key | Privilege Cloud `docker-demo-swa` / `mcp-broker-api-key` | 64 hex chars, management **off**; same value in the MCP server registration |
+
+| Policy | Tools (exposed by the broker as `<tool>__chat-tools`) |
+|---|---|
+| chat-assistant - chat-tools | whoami, get_my_mentions, read_recent_messages, post_message |
+| summarizer - chat-tools | whoami, get_my_mentions, read_recent_messages, post_summary (**no post_message**) |
+| ops-agent - chat-tools | whoami, get_my_mentions, post_message, get_secret_status, list_workload_identities, get_authorization_policy |
+
+**Demo moves**
+- Change what an agent can do live: edit its policy in Idira, no redeploy.
+- `@summarize post it in the chat` is refused by Idira, not by our code.
+- `kubectl apply -f ai-agents/k8s/rogue-agent.yaml`: a valid SPIFFE ID that is not a registered agent is refused at the broker, and the direct call that bypasses the broker is refused by the MCP server (401).
+- Show the Idira audit (MCP server > Audit link) next to the chat app's "MCP server log".
+
+**Gotchas**
+- The Cloudflare quick-tunnel URL changes if the `mcp-tunnel` pod restarts. Then delete and re-register `chat-tools` in Idira (URL is fixed after registration) and re-add it to the 3 policies. The broker URL stays `.../mcp/chat-tools` if the name is reused.
+- Paste the **broker** key (64 chars) when registering, not another key on the clipboard. The MCP server logs length and fingerprint of a rejected key to help.
+- The agent registration shows one-time OAuth client credentials. Autonomous SPIFFE agents don't use them.
+- Observed 2026-12-16: the broker accepted JWT-SVIDs with any audience on `initialize` (signature, issuer, SPIFFE ID and expiry are checked). Agents use the broker URL as audience anyway.
+- Probe: `kubectl -n agents exec -i deploy/chat-assistant -c agent -- python - < ai-agents/tools/probe_broker.py`
