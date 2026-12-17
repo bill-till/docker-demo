@@ -1,0 +1,4 @@
+# 2) branch data/swa/trust-domains/bt-demo.lab
+- !grant
+  role: !group workloads
+  member: !host workloads/spiffe://bt-demo.lab/k8s-quick-setup-ng/ns/tools/sa/cloudflared

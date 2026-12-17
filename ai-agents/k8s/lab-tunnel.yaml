@@ -1,0 +1,48 @@
+# Cloudflare named tunnel "tillson-lab" (stable hostnames, survives VM suspends).
+#   mcp.tillson.dev  -> MCP server (registered in Idira as chat-tools)
+#   chat.tillson.dev -> chat app (behind Cloudflare Access login)
+# Routes are configured in the Cloudflare dashboard (remotely managed tunnel).
+# The tunnel token lives in Privilege Cloud (docker-demo-swa / cloudflare-tunnel-token) and is fetched
+# at pod start with this pod's SPIFFE identity (tools/cloudflared) from Idira Secrets Manager.
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: cloudflared, namespace: tools }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: lab-tunnel, namespace: tools }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: lab-tunnel } }
+  template:
+    metadata: { labels: { app: lab-tunnel } }
+    spec:
+      serviceAccountName: cloudflared
+      initContainers:
+        - name: fetch-secrets
+          image: python:3.12-slim
+          command: ["python3", "/scripts/fetch_secrets.py"]
+          envFrom:
+            - configMapRef: { name: swa-sm-settings }
+          env:
+            - { name: SECRETS, value: "TUNNEL_TOKEN=data/vault/docker-demo-swa/cloudflare-tunnel-token/password" }
+          volumeMounts:
+            - { name: secrets-vol, mountPath: /secrets }
+            - { name: fetch-script, mountPath: /scripts, readOnly: true }
+            - { name: swa-socket, mountPath: /run/swa, readOnly: true }
+            - { name: swa-cli, mountPath: /usr/local/bin/swa-agent, readOnly: true }
+      containers:
+        - name: cloudflared
+          image: cloudflare/cloudflared:latest
+          args: ["tunnel", "--no-autoupdate", "--protocol", "http2", "run", "--token-file", "/secrets/TUNNEL_TOKEN"]
+          volumeMounts:
+            - { name: secrets-vol, mountPath: /secrets, readOnly: true }
+      volumes:
+        - name: secrets-vol
+          emptyDir: { medium: Memory }
+        - name: fetch-script
+          configMap: { name: fetch-secrets-script }
+        - name: swa-socket
+          hostPath: { path: /tmp/swa-agent/public, type: Directory }
+        - name: swa-cli
+          hostPath: { path: /usr/local/bin/swa-agent, type: File }

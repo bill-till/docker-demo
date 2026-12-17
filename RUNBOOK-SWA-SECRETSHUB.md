@@ -197,7 +197,14 @@ agent pod ──JWT-SVID (SPIFFE)──▶ Idira Identity Broker ──▶ Cloud
 - Show the Idira audit (MCP server > Audit link) next to the chat app's "MCP server log".
 
 **Gotchas**
-- The Cloudflare quick-tunnel URL changes if the `mcp-tunnel` pod restarts. Then delete and re-register `chat-tools` in Idira (URL is fixed after registration) and re-add it to the 3 policies. The broker URL stays `.../mcp/chat-tools` if the name is reused.
+- **Quick tunnels die on long disconnects** (seen 2026-12-17 after an overnight suspend: cloudflared logs `Unauthorized: Tunnel not found`, broker returns **500** to every agent). Before a demo, after a suspend:
+  ```bash
+  kubectl -n tools rollout restart deploy mcp-tunnel && kubectl -n tools rollout status deploy mcp-tunnel && sleep 15
+  TUNNEL=$(kubectl -n tools logs deploy/mcp-tunnel 2>&1 | grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' | tail -1); echo $TUNNEL
+  curl -s -o /dev/null -w "%{http_code}\n" -X POST "$TUNNEL/mcp"     # expect 401
+  ```
+  Then in Idira: **Edit does not work** for this (its test sends no key, and the URL change did not save). Instead: disable + delete `chat-tools`, register it again with the **same name** (keeps the broker URL), new URL + `/mcp`, API key = broker key, then re-add `chat-tools` with the same tools to each of the 3 policies (deleting the server empties them). Agents need no change.
+  A Cloudflare **named tunnel** (stable hostname) removes this step.
 - Paste the **broker** key (64 chars) when registering, not another key on the clipboard. The MCP server logs length and fingerprint of a rejected key to help.
 - The agent registration shows one-time OAuth client credentials. Autonomous SPIFFE agents don't use them.
 - Observed 2026-12-16: the broker accepted JWT-SVIDs with any audience on `initialize` (signature, issuer, SPIFFE ID and expiry are checked). Agents use the broker URL as audience anyway.

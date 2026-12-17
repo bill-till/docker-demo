@@ -1,0 +1,5 @@
+# 3) branch data/vault/docker-demo-swa  (after account cloudflare-tunnel-token has synced)
+- !permit
+  role: !host /data/swa/trust-domains/bt-demo.lab/workloads/spiffe://bt-demo.lab/k8s-quick-setup-ng/ns/tools/sa/cloudflared
+  privileges: [ read, execute ]
+  resource: !variable cloudflare-tunnel-token/password

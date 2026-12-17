@@ -1,0 +1,5 @@
+# 1) branch data/swa/trust-domains/bt-demo.lab/workloads
+- !host
+  id: spiffe://bt-demo.lab/k8s-quick-setup-ng/ns/tools/sa/cloudflared
+  annotations:
+    authn-jwt/secureWorkloadAccess/sub: spiffe://bt-demo.lab/k8s-quick-setup-ng/ns/tools/sa/cloudflared
