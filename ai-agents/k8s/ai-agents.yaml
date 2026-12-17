@@ -154,23 +154,6 @@ data:
         os.chmod(path, 0o444)
         print(f"{fname} <- {var} ({len(val)} chars, sha256:{hashlib.sha256(val.encode()).hexdigest()[:12]})", flush=True)
 ---
-# ---------------- public HTTPS for the Idira Identity Broker -> MCP server ----------------
-# Cloudflare quick tunnel: outbound-only, no account, no inbound firewall rules. Prints a random
-# https://<words>.trycloudflare.com URL in its log. The URL changes if this pod restarts.
-apiVersion: apps/v1
-kind: Deployment
-metadata: { name: mcp-tunnel, namespace: tools }
-spec:
-  replicas: 1
-  selector: { matchLabels: { app: mcp-tunnel } }
-  template:
-    metadata: { labels: { app: mcp-tunnel } }
-    spec:
-      containers:
-        - name: cloudflared
-          image: cloudflare/cloudflared:latest
-          args: ["tunnel", "--no-autoupdate", "--protocol", "http2", "--url", "http://mcp-chat-tools.tools.svc.cluster.local:8080"]
----
 # ---------------- MCP server ----------------
 apiVersion: apps/v1
 kind: Deployment

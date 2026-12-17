@@ -170,7 +170,7 @@ kubectl -n agents rollout restart deploy chat-assistant summarizer ops-agent
 Agent-to-tool access is **no longer hard-coded** in the MCP server. It is managed in Idira:
 
 ```
-agent pod ──JWT-SVID (SPIFFE)──▶ Idira Identity Broker ──▶ Cloudflare tunnel ──▶ MCP server (tools ns)
+agent pod ──JWT-SVID (SPIFFE)──▶ Idira Identity Broker ──▶ mcp.tillson.dev (Cloudflare named tunnel) ──▶ MCP server (tools ns)
              no client secret     • authenticates SPIFFE ID     (public HTTPS)     • accepts only the broker
                                   • enforces access policy                           API key (fetched from the
                                   • audits every call                                vault via its own SPIFFE ID)
@@ -178,7 +178,7 @@ agent pod ──JWT-SVID (SPIFFE)──▶ Idira Identity Broker ──▶ Cloud
 
 | Idira object | Where | Value |
 |---|---|---|
-| MCP server `chat-tools` | Manage > Inventory > AI > MCP servers | URL = tunnel URL + `/mcp`, auth **API key** (`Authorization: Bearer {credential}`) |
+| MCP server `chat-tools` | Manage > Inventory > AI > MCP servers | URL `https://mcp.tillson.dev/mcp`, auth **API key** (`Authorization: Bearer {credential}`) |
 | Broker URL | (same, Details tab) | `https://bt-test.data.aigw.cyberark.cloud/mcp/chat-tools` |
 | Agents `chat-assistant`, `summarizer`, `ops-agent` | Manage > Inventory > AI > Managed AI agents | type Custom, auth **SPIFFE** = `spiffe://bt-demo.lab/k8s-quick-setup-ng/ns/agents/sa/<name>` |
 | Autonomous access policies | Manage > Policies > AI agents access | one per agent (below) |
@@ -197,14 +197,7 @@ agent pod ──JWT-SVID (SPIFFE)──▶ Idira Identity Broker ──▶ Cloud
 - Show the Idira audit (MCP server > Audit link) next to the chat app's "MCP server log".
 
 **Gotchas**
-- **Quick tunnels die on long disconnects** (seen 2026-12-17 after an overnight suspend: cloudflared logs `Unauthorized: Tunnel not found`, broker returns **500** to every agent). Before a demo, after a suspend:
-  ```bash
-  kubectl -n tools rollout restart deploy mcp-tunnel && kubectl -n tools rollout status deploy mcp-tunnel && sleep 15
-  TUNNEL=$(kubectl -n tools logs deploy/mcp-tunnel 2>&1 | grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' | tail -1); echo $TUNNEL
-  curl -s -o /dev/null -w "%{http_code}\n" -X POST "$TUNNEL/mcp"     # expect 401
-  ```
-  Then in Idira: **Edit does not work** for this (its test sends no key, and the URL change did not save). Instead: disable + delete `chat-tools`, register it again with the **same name** (keeps the broker URL), new URL + `/mcp`, API key = broker key, then re-add `chat-tools` with the same tools to each of the 3 policies (deleting the server empties them). Agents need no change.
-  A Cloudflare **named tunnel** (stable hostname) removes this step.
+- **Editing a registered MCP server in Idira does not work** (Edit's connection test sends no key and URL changes did not save, 2026-12-17). To change the URL: disable, delete, register again with the **same name** (keeps the broker URL), then re-add `chat-tools` with the same tools to each of the 3 policies. With the named tunnel this should not be needed any more.
 - Paste the **broker** key (64 chars) when registering, not another key on the clipboard. The MCP server logs length and fingerprint of a rejected key to help.
 - The agent registration shows one-time OAuth client credentials. Autonomous SPIFFE agents don't use them.
 - Observed 2026-12-16: the broker accepted JWT-SVIDs with any audience on `initialize` (signature, issuer, SPIFFE ID and expiry are checked). Agents use the broker URL as audience anyway.
@@ -215,3 +208,27 @@ agent pod ──JWT-SVID (SPIFFE)──▶ Idira Identity Broker ──▶ Cloud
   kubectl -n swa-system delete pod -l app.kubernetes.io/name=swa-agent
   ```
   Running agents recover on their own (they retry every 4 s). Pods whose init container failed during the outage need a `rollout restart`.
+
+
+---
+
+## Public access: Cloudflare named tunnel `tillson-lab` (domain tillson.dev)
+
+Cloudflare account bill.tillson.ri@gmail.com, Zero Trust Free. Tunnel `tillson-lab` (ID 42861e91-3171-44db-bfe3-4bf77f48e3e1), remotely managed:
+
+| Hostname | Goes to | Protection |
+|---|---|---|
+| `mcp.tillson.dev` | `http://mcp-chat-tools.tools.svc.cluster.local:8080` | MCP server accepts only the Idira broker key (401 otherwise) |
+| `chat.tillson.dev` | `http://docker-demo.apps.svc.cluster.local:80` | Cloudflare Access app `chat`, policy "Bill only" (email one-time PIN) |
+
+- Runs as `tools/lab-tunnel` (`ai-agents/k8s/lab-tunnel.yaml`), service account `tools/cloudflared`.
+- Tunnel token: Privilege Cloud `docker-demo-swa / cloudflare-tunnel-token` (management off) → Secrets Manager → fetched at pod start with SPIFFE ID `…/ns/tools/sa/cloudflared` (policy files 05–07). No token in the cluster's config.
+- Survives VM suspends/shutdowns: cloudflared reconnects with the same hostnames, so the Idira registration stays valid.
+- To let someone else into the chat app: Zero Trust > Access > Applications > chat > policy "Bill only" > add their email.
+- Rotate the token: Cloudflare tunnel page > Rotate token, update the Privilege Cloud account, `kubectl -n tools rollout restart deploy lab-tunnel`.
+
+### After the VM resumes (Skytap suspends or shuts it down)
+```bash
+bash ~/docker-demo/ai-agents/tools/after-resume.sh
+```
+Restarts swa-server (its TLS cert can expire while suspended) and the node swa-agent, restarts any pod that failed while SPIFFE was down, and checks `https://mcp.tillson.dev/mcp` (expect 401).
